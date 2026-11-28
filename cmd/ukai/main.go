@@ -83,7 +83,6 @@ func serve() error {
 		Runner:      runner,
 		Workers:     cfg.Concurrency,
 		History:     cfg.JobHistory,
-		SubHistory:  cfg.SubJobHistory,
 		DownloadDir: cfg.DownloadDir,
 		TempRoot:    filepath.Join(cfg.DataDir, "tmp"),
 		ArchiveDir:  filepath.Join(cfg.DataDir, "archive"),

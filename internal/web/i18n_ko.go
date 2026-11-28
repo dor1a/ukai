@@ -112,6 +112,8 @@ var ko = map[string]string{
 	"Unsubscribe":                        "구독 해지",
 	"1 download":                         "다운로드 1개",
 	"%d downloads":                       "다운로드 %d개",
+	"Previous page":                      "이전 페이지",
+	"Next page":                          "다음 페이지",
 	"%d in progress":                     "%d개 진행 중",
 	"Clear 1 finished download of %s?":   "%s의 끝난 다운로드 1개를 정리할까요?",
 	"Clear %d finished downloads of %s?": "%[2]s의 끝난 다운로드 %[1]d개를 정리할까요?",

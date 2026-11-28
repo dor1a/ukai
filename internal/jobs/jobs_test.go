@@ -715,12 +715,12 @@ func listedIDs(m *Manager) []string {
 	return out
 }
 
-// A subscription hears about a job before the history drops it, so a check
-// never finds the job gone and its album not yet in the archive.
+// A subscription hears about each of its jobs, which stay listed after: the
+// history keeps every job a subscription queued.
 func TestTheHookSeesTheJobBeforeTheTrim(t *testing.T) {
 	e := newEnv(t)
 	m, err := New(Options{
-		Store: e.store, Runner: e.runner, Workers: 2, History: 1, SubHistory: 1,
+		Store: e.store, Runner: e.runner, Workers: 2, History: 1,
 		DownloadDir: e.dl, TempRoot: filepath.Join(e.data, "tmp"),
 	})
 	if err != nil {
@@ -748,7 +748,9 @@ func TestTheHookSeesTheJobBeforeTheTrim(t *testing.T) {
 	waitFor(t, "newer done", stateIs(m, newer.ID, store.Done))
 	m.Cancel(older.ID)
 	waitFor(t, "both heard", func() bool { mu.Lock(); defer mu.Unlock(); return len(listed) == 2 })
-	waitFor(t, "older trimmed", func() bool { _, ok := m.Get(older.ID); return !ok })
+	if _, ok := m.Get(older.ID); !ok {
+		t.Fatal("a subscription's job was trimmed")
+	}
 	mu.Lock()
 	defer mu.Unlock()
 	if !listed[older.ID] || !listed[newer.ID] {
@@ -759,7 +761,7 @@ func TestTheHookSeesTheJobBeforeTheTrim(t *testing.T) {
 func subManager(t *testing.T, e *env, workers int) *Manager {
 	t.Helper()
 	m, err := New(Options{
-		Store: e.store, Runner: e.runner, Workers: workers, History: 1, SubHistory: 1,
+		Store: e.store, Runner: e.runner, Workers: workers, History: 1,
 		DownloadDir: e.dl, TempRoot: filepath.Join(e.data, "tmp"),
 	})
 	if err != nil {
@@ -781,8 +783,8 @@ func savedIDs(t *testing.T, e *env) []string {
 	return out
 }
 
-// New keeps every saved job, so a subscription can note the albums they
-// downloaded before TrimHistory drops them.
+// New keeps every saved job until TrimHistory, which drops only the ones no
+// subscription queued beyond History.
 func TestNewKeepsSavedJobsUntilTrimmed(t *testing.T) {
 	e := newEnv(t)
 	at := time.Date(2026, 11, 19, 12, 0, 0, 0, time.UTC)
@@ -790,21 +792,27 @@ func TestNewKeepsSavedJobsUntilTrimmed(t *testing.T) {
 	for i := range 3 {
 		saved = append(saved, store.Job{
 			ID: fmt.Sprintf("j%d", 3-i), URL: "https://example.com/ok", Kind: store.KindVideo, State: store.Done,
-			Sub: "sub-a", SubName: "A", Folder: "A", CreatedAt: at.Add(-time.Duration(i) * time.Minute), FinishedAt: at,
+			CreatedAt: at.Add(-time.Duration(i) * time.Minute), FinishedAt: at,
+		})
+	}
+	for i := range 2 {
+		saved = append(saved, store.Job{
+			ID: fmt.Sprintf("s%d", 2-i), URL: "https://example.com/ok", Kind: store.KindVideo, State: store.Done,
+			Sub: "sub-a", SubName: "A", Folder: "A", CreatedAt: at.Add(-time.Duration(10+i) * time.Minute), FinishedAt: at,
 		})
 	}
 	if err := e.store.SaveJobs(saved); err != nil {
 		t.Fatal(err)
 	}
 	m := subManager(t, e, 1)
-	if got := listedIDs(m); len(got) != 3 {
-		t.Fatalf("New listed %v, want all three", got)
+	if got := listedIDs(m); len(got) != 5 {
+		t.Fatalf("New listed %v, want all five", got)
 	}
 	m.TrimHistory()
-	if got := listedIDs(m); !slices.Equal(got, []string{"j3"}) {
+	if got := listedIDs(m); !slices.Equal(got, []string{"j3", "s2", "s1"}) {
 		t.Fatalf("after TrimHistory %v", got)
 	}
-	if got := savedIDs(t, e); !slices.Equal(got, []string{"j3"}) {
+	if got := savedIDs(t, e); !slices.Equal(got, []string{"j3", "s2", "s1"}) {
 		t.Fatalf("saved %v", got)
 	}
 }
@@ -842,9 +850,10 @@ func TestTheHistoryWaitsForTheHook(t *testing.T) {
 		t.Fatal("a job the hook had not heard about was trimmed")
 	}
 	close(hold)
-	waitFor(t, "older trimmed", func() bool { _, ok := m.Get(older.ID); return !ok })
-	if slices.Contains(savedIDs(t, e), older.ID) {
-		t.Fatal("the trimmed job is still saved")
+	// Heard, it stays all the same: a subscription's jobs are not trimmed.
+	waitFor(t, "saved", func() bool { return slices.Contains(savedIDs(t, e), older.ID) })
+	if _, ok := m.Get(older.ID); !ok {
+		t.Fatal("a subscription's job was trimmed")
 	}
 }
 
@@ -852,15 +861,14 @@ func TestTheHistoryWaitsForTheHook(t *testing.T) {
 func TestCancelSavesTheTrim(t *testing.T) {
 	e := newEnv(t)
 	m := subManager(t, e, 1)
-	ref := SubRef{ID: "sub-a", Name: "A", Folder: "A"}
 	start(t, m)
-	done := finishAll(t, m, &ref, 1)
-	running, err := m.SubmitSub("https://example.com/block", store.KindVideo, "", ref)
+	done := finishAll(t, m, nil, 1)
+	running, err := m.Submit("https://example.com/block", store.KindVideo, "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	waitFor(t, "running", stateIs(m, running.ID, store.Running))
-	queued, err := m.SubmitSub("https://example.com/ok", store.KindVideo, "", ref)
+	queued, err := m.Submit("https://example.com/ok", store.KindVideo, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -875,10 +883,10 @@ func TestCancelSavesTheTrim(t *testing.T) {
 	waitFor(t, "ended", func() bool { v, ok := m.Get(running.ID); return !ok || !v.Active() })
 }
 
-func TestHistoryIsKeptPerSubscription(t *testing.T) {
+func TestASubscriptionsJobsAreAllKept(t *testing.T) {
 	e := newEnv(t)
 	m, err := New(Options{
-		Store: e.store, Runner: e.runner, Workers: 1, History: 1, SubHistory: 2,
+		Store: e.store, Runner: e.runner, Workers: 1, History: 1,
 		DownloadDir: e.dl, TempRoot: filepath.Join(e.data, "tmp"),
 		Log: slog.New(slog.NewTextHandler(e.logs, nil)),
 	})
@@ -889,8 +897,8 @@ func TestHistoryIsKeptPerSubscription(t *testing.T) {
 	a := finishAll(t, m, &SubRef{ID: "sub-a", Name: "A", Folder: "A"}, 3)
 	b := finishAll(t, m, &SubRef{ID: "sub-b", Name: "B", Folder: "B"}, 1)
 	own := finishAll(t, m, nil, 2)
-	// The newest first: one job of its own, two of A, the one of B.
-	want := []string{own[1], b[0], a[2], a[1]}
+	// The newest first: one job of its own, the one of B, all three of A.
+	want := []string{own[1], b[0], a[2], a[1], a[0]}
 	if got := listedIDs(m); !slices.Equal(got, want) {
 		t.Fatalf("kept %v, want %v", got, want)
 	}

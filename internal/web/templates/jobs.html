@@ -53,19 +53,19 @@
         {{if .SaveURL}}<a class="icon-btn" href="{{.SaveURL}}" title="{{tf "Save %s" .SaveName}}" aria-label="{{tf "Save %s" .SaveName}}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg></a>{{end}}
         {{if .CanCancel}}
         <form method="post" action="/jobs/{{.ID}}/cancel" hx-post="/jobs/{{.ID}}/cancel" hx-target="{{.Target}}" hx-swap="outerHTML" hx-sync="{{.Target}}:replace">
-          {{template "filterfields" .Filter}}{{with .From}}<input type="hidden" name="from" value="{{.}}">{{end}}
+          {{template "filterfields" .Filter}}{{with .From}}<input type="hidden" name="from" value="{{.}}">{{end}}{{template "pagefields" .Pages}}
           <button type="submit" class="icon-btn danger" title="{{t "Cancel"}}" aria-label="{{t "Cancel"}}"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M8.5 15.5l7-7"/></svg></button>
         </form>
         {{end}}
         {{if .CanRetry}}
         <form method="post" action="/jobs/{{.ID}}/retry" hx-post="/jobs/{{.ID}}/retry" hx-target="{{.Target}}" hx-swap="outerHTML" hx-sync="{{.Target}}:replace">
-          {{template "filterfields" .Filter}}{{with .From}}<input type="hidden" name="from" value="{{.}}">{{end}}
+          {{template "filterfields" .Filter}}{{with .From}}<input type="hidden" name="from" value="{{.}}">{{end}}{{template "pagefields" .Pages}}
           <button type="submit" class="icon-btn" title="{{t "Retry"}}" aria-label="{{t "Retry"}}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 5v6h-6"/></svg></button>
         </form>
         {{end}}
         {{if .CanRemove}}
         <form method="post" action="/jobs/{{.ID}}/remove" hx-post="/jobs/{{.ID}}/remove" hx-target="{{.Target}}" hx-swap="outerHTML" hx-sync="{{.Target}}:replace" data-remove data-heading="{{t "Remove this download?"}}" data-what="{{.Title}}" data-files="{{len .Files}}" data-action="{{t "Remove"}}">
-          {{template "filterfields" .Filter}}{{with .From}}<input type="hidden" name="from" value="{{.}}">{{end}}
+          {{template "filterfields" .Filter}}{{with .From}}<input type="hidden" name="from" value="{{.}}">{{end}}{{template "pagefields" .Pages}}
           <input type="hidden" name="files" value="">
           <button type="submit" class="icon-btn danger" title="{{t "Remove"}}" aria-label="{{t "Remove"}}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
         </form>

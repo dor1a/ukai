@@ -4,6 +4,7 @@ import (
 	"errors"
 	"hash/fnv"
 	"net/http"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -53,7 +54,11 @@ type subsPage struct {
 }
 
 type subsList struct {
-	Subs     []subRow
+	Subs []subRow
+	// Query keeps the pages shown when the list refreshes, and Pages hold
+	// them for the forms under it (see subPages).
+	Query    string
+	Pages    map[string]int
 	Checking bool
 	// Active is set while a subscription's download is queued or running,
 	// so the list refreshes as it goes.
@@ -72,10 +77,18 @@ type subRow struct {
 	Initial string
 	Tone    int
 	Detail  string
-	// Jobs are the subscription's downloads, newest first, folded under it
-	// unless one is queued or running (Open). Finished counts the ones that
-	// can be cleared, FinishedFiles those with downloaded files.
+	// Jobs are one page of the subscription's downloads, folded under it
+	// unless one is queued or running (Open): the running ones first, then
+	// the queued, then the finished, each newest first, subPage to a page.
+	// Total counts them all; Page and Pages say where the list is, and
+	// PrevURL and NextURL are the query of the page before and after it, ""
+	// when there is none. Finished counts the ones that can be cleared,
+	// FinishedFiles those with downloaded files.
 	Jobs          []row
+	Total         int
+	Page, Pages   int
+	PrevURL       string
+	NextURL       string
 	Open          bool
 	Running       int
 	Finished      int
@@ -84,9 +97,60 @@ type subRow struct {
 	Upto string
 }
 
+// subPage is how many of a subscription's downloads one page of its list shows.
+const subPage = 20
+
+// subsForm bounds a form posted under the subscriptions, which carries the
+// page of every list past its first, a field each (see subPages).
+const subsForm = 256 << 10
+
+// subPages reads which page of each subscription's list to show, as p.<ID>
+// in the request's query or form: a link and the refresh carry it in the
+// address, a button under the list in hidden fields. A request without any
+// shows every list from its first page. A list's own page links name page 1
+// too, so a list a request names is shown open (see subsList).
+func subPages(r *http.Request) map[string]int {
+	// A bad query or form still leaves what could be read.
+	_ = r.ParseForm()
+	return pagesIn(r.Form)
+}
+
+// pagesIn reads the p.<ID> pages out of a query or form.
+func pagesIn(q url.Values) map[string]int {
+	pages := map[string]int{}
+	for k, v := range q {
+		if id, ok := strings.CutPrefix(k, "p."); ok && id != "" && len(v) > 0 {
+			if n, err := strconv.Atoi(v[0]); err == nil && n > 0 {
+				pages[id] = n
+			}
+		}
+	}
+	return pages
+}
+
+// pageQuery is the query that shows these pages past the first, with the
+// subscription id on page, its first page too, or "" for every list on its
+// first page.
+func pageQuery(pages map[string]int, id string, page int) string {
+	v := url.Values{}
+	for k, n := range pages {
+		if k != id && n > 1 {
+			v.Set("p."+k, strconv.Itoa(n))
+		}
+	}
+	if id != "" && page > 0 {
+		v.Set("p."+id, strconv.Itoa(page))
+	}
+	if len(v) == 0 {
+		return ""
+	}
+	return "?" + v.Encode()
+}
+
 // subsList builds the list. poll makes it refresh once more even when no
-// check is running yet, after a button that starts one.
-func (s *Server) subsList(lg lang, errMsg string, poll bool) subsList {
+// check is running yet, after a button that starts one. pages says which
+// page of each subscription's downloads to show (see subPages).
+func (s *Server) subsList(lg lang, errMsg string, poll bool, pages map[string]int) subsList {
 	l := subsList{Interval: shortDuration(lg, s.subsInterval), Error: errMsg, Checking: poll}
 	bySub := map[string][]jobs.View{}
 	for _, v := range s.jobs.List() {
@@ -135,11 +199,21 @@ func (s *Server) subsList(lg lang, errMsg string, poll bool) subsList {
 		}
 		r.Status = strings.Join(parts, " · ")
 		var latest time.Time
+		var running, queued, finished []row
 		for _, jv := range bySub[v.ID] {
 			jr := s.toRow(lg, jv)
 			// The row sits under its subscription, which names it already.
 			jr.Sub, jr.Target, jr.From = "", "#subs", "subs"
-			r.Jobs = append(r.Jobs, jr)
+			// The running ones lead the first page: a check queues many at
+			// once, and the oldest of them runs first.
+			switch jv.State {
+			case store.Running:
+				running = append(running, jr)
+			case store.Queued:
+				queued = append(queued, jr)
+			default:
+				finished = append(finished, jr)
+			}
 			switch {
 			case jv.Active():
 				r.Running++
@@ -156,13 +230,38 @@ func (s *Server) subsList(lg lang, errMsg string, poll bool) subsList {
 		if r.Finished > 0 {
 			r.Upto = latest.UTC().Format(time.RFC3339Nano)
 		}
-		r.Open = r.Running > 0
+		all := slices.Concat(running, queued, finished)
+		r.Total = len(all)
+		r.Pages = max(1, (len(all)+subPage-1)/subPage)
+		page, named := pages[v.ID]
+		r.Page = min(max(page, 1), r.Pages)
+		r.Jobs = all[(r.Page-1)*subPage : min(r.Page*subPage, len(all))]
+		// Without scripts a page link loads the whole page, which would fold
+		// the list it was clicked in.
+		r.Open = r.Running > 0 || named
 		l.Active = l.Active || r.Running > 0
 		l.Subs = append(l.Subs, r)
 		if v.Checking {
 			l.Checking = true
 		}
 	}
+	// The pages shown past the first: the links and the refresh carry them in
+	// the address, the buttons under the lists in hidden fields.
+	l.Pages = map[string]int{}
+	for _, r := range l.Subs {
+		if r.Page > 1 {
+			l.Pages[r.ID] = r.Page
+		}
+	}
+	for i := range l.Subs {
+		r := &l.Subs[i]
+		r.PrevURL = pageQuery(l.Pages, r.ID, r.Page-1)
+		r.NextURL = pageQuery(l.Pages, r.ID, r.Page+1)
+		for j := range r.Jobs {
+			r.Jobs[j].Pages = l.Pages
+		}
+	}
+	l.Query = pageQuery(l.Pages, "", 0)
 	return l
 }
 
@@ -206,7 +305,7 @@ func shortDuration(l lang, d time.Duration) string {
 }
 
 func (s *Server) subsPage(r *http.Request, f subForm, errMsg string) subsPage {
-	p := subsPage{Version: s.version, User: s.account(r), Page: "subs", Back: "/subs", Form: f, List: s.subsList(requestLang(r), "", false), Error: errMsg}
+	p := subsPage{Version: s.version, User: s.account(r), Page: "subs", Back: "/subs", Form: f, List: s.subsList(requestLang(r), "", false, subPages(r)), Error: errMsg}
 	if p.Form.VideoQuality == "" {
 		p.Form.VideoQuality = "best"
 	}
@@ -229,7 +328,14 @@ func (s *Server) subsIndex(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	s.render(w, r, http.StatusOK, "subs-page", s.subsPage(r, subForm{}, ""))
+	p := s.subsPage(r, subForm{}, "")
+	// An address with pages the lists no longer have (a clear since, or one
+	// typed in) moves to the pages shown, so a reload shows them again.
+	if pageQuery(subPages(r), "", 0) != p.List.Query {
+		http.Redirect(w, r, "/subs"+p.List.Query, http.StatusSeeOther)
+		return
+	}
+	s.render(w, r, http.StatusOK, "subs-page", p)
 }
 
 func (s *Server) subsFragment(w http.ResponseWriter, r *http.Request) {
@@ -237,7 +343,25 @@ func (s *Server) subsFragment(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	s.render(w, r, http.StatusOK, "subs", s.subsList(requestLang(r), "", false))
+	s.renderSubs(w, r, s.subsList(requestLang(r), "", false, subPages(r)))
+}
+
+// renderSubs answers an htmx request with the list, and keeps the page's
+// address on the pages it shows, so a reload shows what is on screen: a page
+// a clear left empty is the one before it. A button or the list's own
+// refresh replaces the address when it says other pages. A page link puts
+// its own address in the history, unless the page it asked for has gone
+// since (a clear in another tab).
+func (s *Server) renderSubs(w http.ResponseWriter, r *http.Request, l subsList) {
+	if r.Method == http.MethodPost || r.Header.Get("HX-Trigger") == "subs" {
+		u, err := url.Parse(r.Header.Get("HX-Current-URL"))
+		if err == nil && u.Path == "/subs" && pageQuery(pagesIn(u.Query()), "", 0) != l.Query {
+			w.Header().Set("HX-Replace-Url", "/subs"+l.Query)
+		}
+	} else if pageQuery(subPages(r), "", 0) != l.Query {
+		w.Header().Set("HX-Push-Url", "/subs"+l.Query)
+	}
+	s.render(w, r, http.StatusOK, "subs", l)
 }
 
 func (s *Server) subscribe(w http.ResponseWriter, r *http.Request) {
@@ -245,7 +369,7 @@ func (s *Server) subscribe(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, 16<<10)
+	r.Body = http.MaxBytesReader(w, r.Body, subsForm)
 	if err := r.ParseForm(); err != nil {
 		http.Error(w, "bad form", http.StatusBadRequest)
 		return
@@ -268,13 +392,13 @@ func (s *Server) subscribe(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case isHTMX(r) && msg != "":
 		w.Header().Set("X-Ukai-Error", "1")
-		s.render(w, r, http.StatusOK, "subs", s.subsList(l, msg, false))
+		s.renderSubs(w, r, s.subsList(l, msg, false, subPages(r)))
 	case isHTMX(r):
-		s.render(w, r, http.StatusOK, "subs", s.subsList(l, "", true))
+		s.renderSubs(w, r, s.subsList(l, "", true, subPages(r)))
 	case msg != "":
 		s.render(w, r, http.StatusBadRequest, "subs-page", s.subsPage(r, f, msg))
 	default:
-		http.Redirect(w, r, "/subs", http.StatusSeeOther)
+		http.Redirect(w, r, "/subs"+pageQuery(subPages(r), "", 0), http.StatusSeeOther)
 	}
 }
 
@@ -301,6 +425,11 @@ func (s *Server) subAct(w http.ResponseWriter, r *http.Request, starts bool, do 
 		http.NotFound(w, r)
 		return
 	}
+	r.Body = http.MaxBytesReader(w, r.Body, subsForm)
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "bad form", http.StatusBadRequest)
+		return
+	}
 	err := do(r.PathValue("id"))
 	s.subsAfter(w, r, err, s.subsMessage(requestLang(r), err), starts)
 }
@@ -311,13 +440,13 @@ func (s *Server) subAct(w http.ResponseWriter, r *http.Request, starts bool, do 
 func (s *Server) subsAfter(w http.ResponseWriter, r *http.Request, err error, msg string, starts bool) {
 	switch {
 	case isHTMX(r):
-		s.render(w, r, http.StatusOK, "subs", s.subsList(requestLang(r), msg, starts && err == nil))
+		s.renderSubs(w, r, s.subsList(requestLang(r), msg, starts && err == nil, subPages(r)))
 	case errors.Is(err, subs.ErrNotFound), errors.Is(err, jobs.ErrNotFound):
 		s.render(w, r, http.StatusNotFound, "subs-page", s.subsPage(r, subForm{}, msg))
 	case msg != "":
 		s.render(w, r, http.StatusConflict, "subs-page", s.subsPage(r, subForm{}, msg))
 	default:
-		http.Redirect(w, r, "/subs", http.StatusSeeOther)
+		http.Redirect(w, r, "/subs"+pageQuery(subPages(r), "", 0), http.StatusSeeOther)
 	}
 }
 
@@ -328,7 +457,7 @@ func (s *Server) subClear(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, 16<<10)
+	r.Body = http.MaxBytesReader(w, r.Body, subsForm)
 	if err := r.ParseForm(); err != nil {
 		http.Error(w, "bad form", http.StatusBadRequest)
 		return

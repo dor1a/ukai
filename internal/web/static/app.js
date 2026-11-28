@@ -33,35 +33,55 @@ document.addEventListener("keydown", function (event) {
 // Keep the job list's own refresh from replacing it while something in it is
 // playing: the swap would move the player and could stop it. The refresh is
 // skipped before it is sent, and also when playback started while it was on
-// its way. The next tick tries again. Where the browser has moveBefore, htmx
-// moves a preserved player without stopping it, so the list refreshes as
-// usual there.
+// its way. The next tick tries again. A button or page link answered into the
+// list still swaps. Where the browser has moveBefore, htmx moves a preserved
+// player without stopping it, so the list refreshes as usual there, unless
+// the new list no longer has the player: its download moved to another page.
 var movesPlayers = typeof Element !== "undefined" && typeof Element.prototype.moveBefore === "function";
 
+// The players playing in a list, by their ids.
 function playing(list) {
+  var ids = [];
   var media = list.querySelectorAll("audio, video");
   for (var i = 0; i < media.length; i++) {
     if (!media[i].paused) {
-      return true;
+      var player = media[i].closest(".player");
+      ids.push(player ? player.id : "");
     }
   }
-  return false;
+  return ids;
 }
 
-function refreshing(list) {
-  return !movesPlayers && list && (list.id === "jobs" || list.id === "subs");
+function ownList(list) {
+  return list && (list.id === "jobs" || list.id === "subs");
 }
+
+// The list's own refreshes, by their request.
+var ownRefreshes = new WeakSet();
 
 document.addEventListener("htmx:beforeRequest", function (event) {
   var list = event.detail.elt;
-  if (refreshing(list) && playing(list)) {
+  if (!ownList(list)) {
+    return;
+  }
+  if (!movesPlayers && playing(list).length) {
     event.preventDefault();
+  } else if (event.detail.xhr) {
+    ownRefreshes.add(event.detail.xhr);
   }
 });
 
 document.addEventListener("htmx:beforeSwap", function (event) {
   var list = event.detail.elt;
-  if (refreshing(list) && playing(list)) {
+  if (!ownList(list) || !ownRefreshes.has(event.detail.xhr)) {
+    return;
+  }
+  var ids = playing(list);
+  var html = String(event.detail.serverResponse || "");
+  var lost = ids.some(function (id) {
+    return !id || html.indexOf('id="' + id + '"') < 0;
+  });
+  if (ids.length && (!movesPlayers || lost)) {
     event.detail.shouldSwap = false;
   }
 });
@@ -157,10 +177,12 @@ document.addEventListener("htmx:afterRequest", function (event) {
 // deletes the downloaded files unless "Keep the files" is checked. The forms
 // post files=1 only through it, so a form sent without scripts keeps them.
 // The dialog sits outside the job list, which refreshes while anything runs,
-// so it remembers the form by its address and finds it again on confirm. It
-// also remembers whether it offered to delete files and, for Clear finished,
-// when the last listed job had finished: a refresh may bring jobs and files
-// the dialog never asked about, and those stay.
+// so it remembers the form and finds it again by its address on confirm. A
+// refresh may have moved it off the list (to another page of a subscription's
+// downloads): then the form it asked about goes as it was, with the pages
+// the list shows now. It also remembers whether it offered to delete files
+// and, for Clear finished, when the last listed job had finished: a refresh
+// may bring jobs and files the dialog never asked about, and those stay.
 var removing = null;
 var removingFiles = false;
 var removingUpto = null;
@@ -181,7 +203,7 @@ document.addEventListener("submit", function (event) {
   event.preventDefault();
   event.stopPropagation();
   var files = parseInt(form.getAttribute("data-files"), 10) > 0;
-  removing = form.getAttribute("action");
+  removing = form;
   removingFiles = files;
   var upto = form.querySelector("input[name=upto]");
   removingUpto = upto ? upto.value : null;
@@ -199,20 +221,21 @@ document.addEventListener("close", function (event) {
   if (dialog.id !== "remove-dialog") {
     return;
   }
-  var action = removing;
+  var asked = removing;
   var offered = removingFiles;
   var shownUpto = removingUpto;
   removing = null;
   removingFiles = false;
   removingUpto = null;
-  if (dialog.returnValue !== "confirm" || !action) {
+  if (dialog.returnValue !== "confirm" || !asked) {
     return;
   }
+  var action = asked.getAttribute("action");
+  var files = offered && !dialog.querySelector("input[name=keep]").checked ? "1" : "";
   var forms = document.querySelectorAll("form[data-remove]");
   for (var i = 0; i < forms.length; i++) {
     if (forms[i].getAttribute("action") === action) {
-      var keep = dialog.querySelector("input[name=keep]").checked;
-      forms[i].querySelector("input[name=files]").value = offered && !keep ? "1" : "";
+      forms[i].querySelector("input[name=files]").value = files;
       var upto = forms[i].querySelector("input[name=upto]");
       if (upto && shownUpto !== null) {
         upto.value = shownUpto;
@@ -222,5 +245,29 @@ document.addEventListener("close", function (event) {
       return;
     }
   }
+  if (typeof htmx === "undefined") {
+    return;
+  }
+  var values = {};
+  new FormData(asked).forEach(function (value, name) {
+    if (name.indexOf("p.") !== 0) {
+      values[name] = value;
+    }
+  });
+  var pages = document.querySelectorAll("#sub-pages input");
+  for (var j = 0; j < pages.length; j++) {
+    values[pages[j].name] = pages[j].value;
+  }
+  values.files = files;
+  if (shownUpto !== null) {
+    values.upto = shownUpto;
+  }
+  // A refresh on its way would draw the list from before the removal over
+  // its answer: the form's own hx-sync stops it, and this request has none.
+  var list = document.querySelector(asked.getAttribute("hx-target"));
+  if (list) {
+    htmx.trigger(list, "htmx:abort");
+  }
+  htmx.ajax("POST", action, {target: asked.getAttribute("hx-target"), swap: "outerHTML", values: values});
 }, true);
 

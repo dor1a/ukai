@@ -65,7 +65,6 @@ All settings are environment variables. Defaults marked `draft` may change.
 | `UKAI_DOWNLOAD_DIR` | `/downloads` | where finished files go |
 | `UKAI_CONCURRENCY` | `2` (draft) | downloads running at the same time |
 | `UKAI_JOB_HISTORY` | `200` (draft) | finished jobs kept in `jobs.json` that no subscription queued |
-| `UKAI_SUB_JOB_HISTORY` | `20` | finished jobs kept in `jobs.json` for each subscription |
 | `UKAI_SUBS_INTERVAL` | `6h` | how often every subscription is checked |
 | `UKAI_YTDLP` | `/usr/local/bin/yt-dlp` | yt-dlp binary |
 | `UKAI_PUBLIC_URL` | | where browsers reach ukai, required with `oidc` |
@@ -90,7 +89,7 @@ All settings are environment variables. Defaults marked `draft` may change.
 - File names carry the quality, so two qualities of one video never share a file: `Title [id] 1920x1080.webm`, `Title [id] 251.opus` (format ID), `Title [id] 320k.mp3`.
 - A queue with `UKAI_CONCURRENCY` workers. Jobs can be cancelled.
 - One yt-dlp run per job. Metadata comes from `--print before_dl:` lines and the final path from `--print after_move:`, progress from `--progress-template` lines. The jobs page shows them with HTMX polling while anything is queued or running.
-- `store` behind an interface, backed by JSON files written atomically. Only the last `UKAI_JOB_HISTORY` finished jobs are kept, and the last `UKAI_SUB_JOB_HISTORY` of each subscription. When a change that cannot be taken back (such as a running job's result) fails to save, memory stays the truth: the jobs page warns, and ukai saves the whole list again every 5 seconds until it works.
+- `store` behind an interface, backed by JSON files written atomically. Only the last `UKAI_JOB_HISTORY` finished jobs no subscription queued are kept; a subscription's jobs are all kept, listed 20 to a page under it, until Clear finished takes them off. When a change that cannot be taken back (such as a running job's result) fails to save, memory stays the truth: the jobs page warns, and ukai saves the whole list again every 5 seconds until it works.
 - One log line per job event (queued, started, done, failed, canceled, requeued) with the job ID.
 - `/healthz` for the container health check. It stays healthy while saves fail, since a restart would queue finished jobs again.
 - Tests run against a fake yt-dlp script that prints recorded metadata and progress lines.

@@ -49,10 +49,9 @@ type Options struct {
 	// Workers is how many downloads run at the same time.
 	Workers int
 	// History is how many finished jobs are kept that no subscription
-	// queued, and SubHistory how many are kept for each subscription. Zero
-	// SubHistory means DefaultSubHistory.
+	// queued. A subscription's jobs are all kept: its page lists them 20 at
+	// a time, and Clear finished takes them off.
 	History     int
-	SubHistory  int
 	DownloadDir string
 	// TempRoot holds one directory of partial files per job.
 	TempRoot string
@@ -143,11 +142,8 @@ func New(opt Options) (*Manager, error) {
 	if opt.Store == nil || opt.Runner == nil {
 		return nil, errors.New("jobs: Store and Runner are required")
 	}
-	if opt.Workers < 1 || opt.History < 1 || opt.SubHistory < 0 {
-		return nil, errors.New("jobs: Workers and History must be at least 1, SubHistory at least 0")
-	}
-	if opt.SubHistory == 0 {
-		opt.SubHistory = DefaultSubHistory
+	if opt.Workers < 1 || opt.History < 1 {
+		return nil, errors.New("jobs: Workers and History must be at least 1")
 	}
 	m := &Manager{
 		opt:       opt,
@@ -970,27 +966,19 @@ func (m *Manager) findLocked(id string) *store.Job {
 	return nil
 }
 
-// DefaultSubHistory is how many finished jobs are kept for each subscription
-// when Options.SubHistory is zero.
-const DefaultSubHistory = 20
-
-// trimLocked drops the oldest finished jobs beyond the history limits:
-// History for jobs no subscription queued, SubHistory for each subscription,
-// so a busy subscription does not push the others' jobs off the list.
+// trimLocked drops the oldest finished jobs no subscription queued beyond
+// History. A subscription's jobs are all kept, so a busy subscription does
+// not push the others' jobs off the list either.
 func (m *Manager) trimLocked() {
-	finished := map[string]int{}
+	finished := 0
 	kept := m.jobs[:0:0]
 	for _, j := range m.jobs {
 		// A job onFinish has not heard about stays, outside the count.
-		if !j.Active() && !m.hearing[j.ID] {
-			limit := m.opt.History
-			if j.Sub != "" {
-				limit = m.opt.SubHistory
-			}
-			if finished[j.Sub] >= limit {
+		if j.Sub == "" && !j.Active() && !m.hearing[j.ID] {
+			if finished >= m.opt.History {
 				continue
 			}
-			finished[j.Sub]++
+			finished++
 		}
 		kept = append(kept, j)
 	}

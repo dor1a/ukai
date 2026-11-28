@@ -346,10 +346,12 @@ type row struct {
 	// Target is the list the row's buttons refresh: #jobs on the Downloads
 	// page, #subs under a subscription, where From is "subs" so a form sent
 	// without scripts comes back there. Filter is the Downloads filter the
-	// buttons keep.
+	// buttons keep, and Pages the pages of the subscription lists (see
+	// subPages).
 	Target string
 	From   string
 	Filter filter
+	Pages  map[string]int
 }
 
 // fileLink is one downloaded file. URL plays it in the browser and SaveURL
@@ -920,7 +922,8 @@ func deleteFiles(r *http.Request) bool { return r.PostForm.Get("files") == "1" }
 // act runs one job action from a posted button and shows the list again,
 // keeping the filter the page posted along.
 func (s *Server) act(w http.ResponseWriter, r *http.Request, do func() error) {
-	r.Body = http.MaxBytesReader(w, r.Body, 16<<10)
+	// A button under a subscription carries the subscriptions' pages too.
+	r.Body = http.MaxBytesReader(w, r.Body, subsForm)
 	if err := r.ParseForm(); err != nil {
 		http.Error(w, "bad form", http.StatusBadRequest)
 		return
