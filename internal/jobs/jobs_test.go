@@ -47,7 +47,7 @@ func (f *fakeRunner) Run(ctx context.Context, req ytdlp.Request, h ytdlp.Handler
 		<-ctx.Done()
 		return ctx.Err()
 	}
-	h.Meta(ytdlp.Meta{ID: "abc123", Title: "Example", Uploader: "Someone", Duration: 19})
+	h.Meta(ytdlp.Meta{ID: "abc123", Title: "Example", Uploader: "Someone", Duration: 19, ACodec: "opus", ABR: 159.6})
 	h.Progress(ytdlp.Progress{Downloaded: 40, Total: 40, Speed: -1, ETA: 0})
 	ext := "mp4"
 	if req.Audio {
@@ -200,7 +200,8 @@ func TestSubmitRunsJob(t *testing.T) {
 	waitFor(t, "done", stateIs(m, j.ID, store.Done))
 
 	v := find(m, j.ID)
-	if v.Title != "Example" || v.Uploader != "Someone" || v.VideoID != "abc123" || v.Duration != 19 {
+	if v.Title != "Example" || v.Uploader != "Someone" || v.VideoID != "abc123" || v.Duration != 19 ||
+		v.ACodec != "opus" || v.ABR != 159.6 {
 		t.Errorf("metadata = %+v", v.Job)
 	}
 	if len(v.Files) != 1 || v.Files[0] != "Example [abc123].mp3" {
@@ -922,5 +923,28 @@ func TestClearFinishedTakesOneScope(t *testing.T) {
 	}
 	if got := listedIDs(m); !slices.Equal(got, []string{b[0]}) {
 		t.Fatalf("after clearing its own: %v", got)
+	}
+}
+
+func TestNoteGotWidensForAnAlbum(t *testing.T) {
+	var j store.Job
+	noteGot(&j, ytdlp.Meta{Width: 1920, Height: 1080, ACodec: "opus", ABR: 130}, true)
+	noteGot(&j, ytdlp.Meta{Width: 1280, Height: 720, ACodec: "opus", ABR: 160}, false)
+	noteGot(&j, ytdlp.Meta{ACodec: "mp4a.40.2", ABR: 104}, false)
+	noteGot(&j, ytdlp.Meta{ACodec: "opus"}, false)
+	if j.Width != 1920 || j.Height != 1080 || j.ACodec != "opus,mp4a.40.2" || j.ABR != 104 || j.ABRMax != 160 {
+		t.Fatalf("after an album: %+v", j)
+	}
+
+	// The first Meta of a new run replaces what an earlier run noted.
+	noteGot(&j, ytdlp.Meta{ACodec: "opus", ABR: 120}, true)
+	if j.Width != 0 || j.Height != 0 || j.ACodec != "opus" || j.ABR != 120 || j.ABRMax != 0 {
+		t.Fatalf("after a new run: %+v", j)
+	}
+
+	// Tracks of one bitrate keep no range.
+	noteGot(&j, ytdlp.Meta{ACodec: "opus", ABR: 120}, false)
+	if j.ABR != 120 || j.ABRMax != 0 {
+		t.Fatalf("after a second track of the same bitrate: %+v", j)
 	}
 }

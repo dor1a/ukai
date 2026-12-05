@@ -34,8 +34,14 @@ func TestRetryQueuesAFailedJobAgainAtTheTop(t *testing.T) {
 	if err := m.Retry("nope"); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("retry of an unknown job: %v, want ErrNotFound", err)
 	}
+	m.update(failed.ID, func(j *store.Job) {
+		j.Width, j.Height, j.ACodec, j.ABR, j.ABRMax = 1920, 1080, "opus", 104, 160
+	})
 	if err := m.Retry(failed.ID); err != nil {
 		t.Fatal(err)
+	}
+	if j := find(m, failed.ID); j.Width != 0 || j.Height != 0 || j.ACodec != "" || j.ABR != 0 || j.ABRMax != 0 {
+		t.Fatalf("a retried job keeps the quality its last attempt got: %+v", j.Job)
 	}
 	if top := m.List()[0]; top.ID != failed.ID {
 		t.Fatalf("top of the list is %s, want the retried job", top.ID)

@@ -19,6 +19,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -581,8 +582,8 @@ func httpsURL(raw string) string {
 	return u.String()
 }
 
-// metaText joins what is known of the uploader, length and size, e.g.
-// "Some Channel · 3:42 · 5.0 MiB".
+// metaText joins what is known of the uploader, length, quality got and
+// size, e.g. "Some Channel · 3:42 · 2160p · 5.0 MiB".
 func metaText(v jobs.View) string {
 	var parts []string
 	if v.Uploader != "" {
@@ -591,10 +592,113 @@ func metaText(v jobs.View) string {
 	if v.Duration > 0 {
 		parts = append(parts, clock(v.Duration))
 	}
+	if q := gotText(v.Job); q != "" {
+		parts = append(parts, q)
+	}
 	if v.Size > 0 {
 		parts = append(parts, size(v.Size))
 	}
 	return strings.Join(parts, " · ")
+}
+
+// gotText says what quality a job got. Its badge shows only the quality asked
+// for, such as "Up to 2160p" or "MP3 320 kbps": a video says its size, and an
+// audio job the stream it took, then what that stream became when converted,
+// e.g. "Opus 160 kbps → MP3 320 kbps". An album whose tracks differ shows the
+// range, "Opus 104–160 kbps". yt-dlp copies an MP3 stream into MP3 rather
+// than convert it, so that shows the stream alone.
+func gotText(j store.Job) string {
+	if j.Kind == store.KindVideo {
+		return resolution(j)
+	}
+	codec := codecNames(j.ACodec)
+	src := codec
+	if lo, hi := int(j.ABR+0.5), int(j.ABRMax+0.5); lo > 0 {
+		rate := strconv.Itoa(lo)
+		if hi > lo {
+			rate += "–" + strconv.Itoa(hi)
+		}
+		src = strings.TrimSpace(src + " " + rate + " kbps")
+	}
+	if src == "" {
+		return ""
+	}
+	if kbps, ok := strings.CutPrefix(j.Quality, "mp3-"); ok && codec != "MP3" {
+		return src + " → MP3 " + kbps + " kbps"
+	}
+	return src
+}
+
+// nameSize finds the size yt-dlp put at the end of a video file's name:
+// "3840x2160", or "720p" when it lacked the width.
+var nameSize = regexp.MustCompile(` (?:(\d+)x(\d+)|(\d+)p)\.[0-9A-Za-z]+$`)
+
+// resolution names a video's size the way its quality is capped, e.g.
+// "2160p": by its shorter side, which yt-dlp's res sort counts, so a portrait
+// 1080x1920 is 1080p, or by the one side known. A job that ran before ukai
+// noted the size has it at the end of its file's name, where the output
+// template has always put it.
+func resolution(j store.Job) string {
+	w, h := j.Width, j.Height
+	if h == 0 {
+		for _, f := range j.Files {
+			m := nameSize.FindStringSubmatch(path.Base(f))
+			if m == nil {
+				continue
+			}
+			if m[3] != "" {
+				h, _ = strconv.Atoi(m[3])
+			} else {
+				w, _ = strconv.Atoi(m[1])
+				h, _ = strconv.Atoi(m[2])
+			}
+			break
+		}
+	}
+	side := h
+	switch {
+	case w > 0 && h > 0:
+		side = min(w, h)
+	case h <= 0:
+		side = w
+	}
+	if side <= 0 {
+		return ""
+	}
+	return strconv.Itoa(side) + "p"
+}
+
+// codecNames names the codecs in a comma-separated list, each once, e.g.
+// "opus,mp4a.40.2" as "Opus/AAC".
+func codecNames(list string) string {
+	var names []string
+	for _, c := range strings.Split(list, ",") {
+		if n := codecName(c); n != "" && !slices.Contains(names, n) {
+			names = append(names, n)
+		}
+	}
+	return strings.Join(names, "/")
+}
+
+// codecName names an audio codec as yt-dlp reports it, such as "opus" or
+// "mp4a.40.2". In MP4, "mp4a.40.*" is AAC and "mp4a.69" and "mp4a.6B" are
+// MP3.
+func codecName(c string) string {
+	c = strings.ToLower(strings.TrimSpace(c))
+	switch {
+	case c == "":
+		return ""
+	case c == "opus":
+		return "Opus"
+	case c == "vorbis":
+		return "Vorbis"
+	case c == "mp4a.69", c == "mp4a.6b":
+		return "MP3"
+	case c == "aac", strings.HasPrefix(c, "mp4a"):
+		return "AAC"
+	}
+	name, _, _ := strings.Cut(c, ".")
+	return strings.ToUpper(name)
 }
 
 func cmpOr(s, def string) string {

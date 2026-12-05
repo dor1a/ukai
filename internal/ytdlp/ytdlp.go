@@ -21,6 +21,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -110,6 +111,14 @@ type Meta struct {
 	Thumbnail string
 	// Duration is in seconds, 0 when unknown.
 	Duration float64
+	// Width and Height are the size in pixels of the video picked, 0 when
+	// unknown or for audio.
+	Width, Height int
+	// ACodec and ABR are the codec and average bitrate in kbps of the audio
+	// stream picked, before any conversion. ACodec is empty and ABR 0 when
+	// unknown.
+	ACodec string
+	ABR    float64
 }
 
 // Progress is one progress report. Unknown numbers are -1.
@@ -154,8 +163,16 @@ const progressTemplate = "download:ukai-progress %(progress.downloaded_bytes)s %
 // outputTemplate names a file by title, video ID and quality. Without the
 // quality, the same video in a second quality gets the first file's name:
 // yt-dlp then skips a video as already downloaded and overwrites an audio file.
+//
+// The title is cut to 150 bytes, not characters: file systems allow 255
+// bytes in a name, and a Japanese title of 85 characters already fills them.
+// The rest of the name takes up to about 60: " [id] 3840x2160", the
+// extension and, while downloading, ".f401" and ".part", or "-Frag12.part"
+// for a fragment. yt-dlp cuts before it turns characters such as "/", ":"
+// and "|" into 3-byte ones like "⧸", so the margin left lets a title grow by
+// that for about twenty of them.
 func outputTemplate(audio bool, q string) string {
-	const base = "%(title)s [%(id)s]"
+	const base = "%(title).150B [%(id)s]"
 	switch {
 	case !audio:
 		// " 1920x1080". yt-dlp falls back to "720p" or "unknown" when it
@@ -181,6 +198,10 @@ func Args(req Request) []string {
 		"--print", "before_dl:ukai-meta title %(title)j",
 		"--print", "before_dl:ukai-meta uploader %(uploader)j",
 		"--print", "before_dl:ukai-meta thumbnail %(thumbnail)j",
+		"--print", "before_dl:ukai-meta width %(width)j",
+		"--print", "before_dl:ukai-meta height %(height)j",
+		"--print", "before_dl:ukai-meta acodec %(acodec)j",
+		"--print", "before_dl:ukai-meta abr %(abr)j",
 		"--print", "before_dl:ukai-meta duration %(duration)j",
 		"--print", "after_move:ukai-file %(filepath)j",
 		"--paths", filepath.Join(req.OutDir, req.Subdir),
@@ -364,6 +385,16 @@ func (p *parser) line(line string) {
 			p.meta.Uploader = jsonString(value)
 		case "thumbnail":
 			p.meta.Thumbnail = jsonString(value)
+		case "width":
+			p.meta.Width = int(max(number(value), 0))
+		case "height":
+			p.meta.Height = int(max(number(value), 0))
+		case "acodec":
+			if c := jsonString(value); c != "none" {
+				p.meta.ACodec = c
+			}
+		case "abr":
+			p.meta.ABR = max(number(value), 0)
 		case "duration":
 			p.meta.Duration = max(number(value), 0)
 			if p.h.Meta != nil {
@@ -408,10 +439,11 @@ func parseProgress(s string) (Progress, bool) {
 }
 
 // number parses a number printed by yt-dlp, or returns -1 for NA and
-// anything else it cannot read.
+// anything else it cannot read. Infinity counts as unreadable: a job holding
+// it could not be saved as JSON.
 func number(s string) float64 {
 	v, err := strconv.ParseFloat(strings.TrimSpace(s), 64)
-	if err != nil || v != v || v < 0 { // v != v catches NaN
+	if err != nil || v != v || v < 0 || math.IsInf(v, 0) { // v != v catches NaN
 		return -1
 	}
 	return v

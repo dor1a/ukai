@@ -398,6 +398,8 @@ func (m *Manager) Retry(id string) error {
 	j.CreatedAt = m.now()
 	j.StartedAt, j.FinishedAt = time.Time{}, time.Time{}
 	j.Error, j.Files, j.Size = "", nil, 0
+	// The quality got belongs to the attempt that got it.
+	j.Width, j.Height, j.ACodec, j.ABR, j.ABRMax = 0, 0, "", 0, 0
 	m.jobs = slices.DeleteFunc(m.jobs, func(x *store.Job) bool { return x == j })
 	m.jobs = append([]*store.Job{j}, m.jobs...)
 	m.pending = append(m.pending, id)
@@ -783,6 +785,37 @@ func (m *Manager) take(ctx context.Context) (string, context.Context, context.Ca
 	return "", nil, nil, ytdlp.Request{}, false
 }
 
+// noteGot records the quality yt-dlp picked for one video or track. The first
+// of a run replaces the job's; each later track of an album adds its audio
+// codec when new and widens the bitrate to the lowest and highest seen, so an
+// album of Opus at 104 and 160 kbps keeps both ends. A video keeps the size of
+// the first.
+func noteGot(j *store.Job, md ytdlp.Meta, first bool) {
+	if first {
+		j.Width, j.Height, j.ACodec, j.ABR, j.ABRMax = md.Width, md.Height, md.ACodec, md.ABR, 0
+		return
+	}
+	if md.ACodec != "" && !slices.Contains(strings.Split(j.ACodec, ","), md.ACodec) {
+		if j.ACodec == "" {
+			j.ACodec = md.ACodec
+		} else {
+			j.ACodec += "," + md.ACodec
+		}
+	}
+	if md.ABR <= 0 {
+		return
+	}
+	lo, hi := j.ABR, max(j.ABRMax, j.ABR)
+	if lo == 0 || md.ABR < lo {
+		lo = md.ABR
+	}
+	hi = max(hi, md.ABR)
+	j.ABR, j.ABRMax = lo, 0
+	if hi > lo {
+		j.ABRMax = hi
+	}
+}
+
 func (m *Manager) run(ctx, jctx context.Context, cancel context.CancelFunc, id string, req ytdlp.Request) {
 	defer cancel()
 	err := checkPlaces(req)
@@ -790,12 +823,17 @@ func (m *Manager) run(ctx, jctx context.Context, cancel context.CancelFunc, id s
 		err = os.MkdirAll(req.TempDir, 0o750)
 	}
 	if err == nil {
+		// An album reports one Meta per track. The first of this run replaces
+		// what an earlier run noted; later ones widen it (see noteGot).
+		first := true
 		err = m.opt.Runner.Run(jctx, req, ytdlp.Handler{
 			Meta: func(md ytdlp.Meta) {
 				m.update(id, func(j *store.Job) {
 					j.VideoID, j.Title, j.Uploader, j.Duration = md.ID, md.Title, md.Uploader, md.Duration
 					j.Thumbnail = md.Thumbnail
+					noteGot(j, md, first)
 				})
+				first = false
 			},
 			Progress: func(p ytdlp.Progress) {
 				m.mu.Lock()

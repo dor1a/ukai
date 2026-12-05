@@ -53,6 +53,18 @@ type Job struct {
 	Thumbnail string `json:"thumbnail,omitempty"`
 	// Duration is in seconds.
 	Duration float64 `json:"duration,omitempty"`
+	// Width and Height are the size in pixels of the video yt-dlp picked.
+	// ACodec and ABR are the codec and average bitrate in kbps of the audio
+	// stream it picked, before any conversion. An album's tracks can differ:
+	// ACodec then lists each codec once, separated by commas, and ABR and
+	// ABRMax are the lowest and highest bitrate. ABRMax is 0 when all were
+	// the same. Each is empty when unknown, and jobs that ran before ukai
+	// noted them have none of them.
+	Width  int     `json:"width,omitempty"`
+	Height int     `json:"height,omitempty"`
+	ACodec string  `json:"acodec,omitempty"`
+	ABR    float64 `json:"abr,omitempty"`
+	ABRMax float64 `json:"abr_max,omitempty"`
 	// Files are paths relative to the download directory.
 	Files []string `json:"files,omitempty"`
 	// Size is the total size of Files in bytes when they were written.

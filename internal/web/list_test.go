@@ -319,6 +319,58 @@ func TestMetaLine(t *testing.T) {
 	if got := metaText(view("b", "B", "", store.KindAudio, store.Queued, time.Now())); got != "" {
 		t.Fatalf("meta of a queued job = %q", got)
 	}
+
+	// The quality got sits between the length and the size.
+	v.ACodec, v.ABR, v.Quality = "opus", 159.6, "mp3-320"
+	if got := metaText(v); got != "Some Channel · 3:42 · Opus 160 kbps → MP3 320 kbps · 5.0 MiB" {
+		t.Fatalf("meta = %q", got)
+	}
+}
+
+func TestGotText(t *testing.T) {
+	video := func(w, h int, files ...string) store.Job {
+		return store.Job{Kind: store.KindVideo, Quality: "2160", Width: w, Height: h, Files: files}
+	}
+	audio := func(q, codec string, abr float64) store.Job {
+		return store.Job{Kind: store.KindAudio, Quality: q, ACodec: codec, ABR: abr}
+	}
+	for _, tc := range []struct {
+		name string
+		job  store.Job
+		want string
+	}{
+		{"landscape", video(3840, 2160), "2160p"},
+		{"portrait by its shorter side", video(1080, 1920), "1080p"},
+		{"height alone", video(0, 720), "720p"},
+		{"width alone", video(1080, 0), "1080p"},
+		{"older job, from its file name", video(0, 0, "Hana_bi/Clip [x] 1920x1080.mp4"), "1080p"},
+		{"older job, name without the width", video(0, 0, "Clip [x] 720p.webm"), "720p"},
+		{"noted size wins over the name", video(2560, 1440, "Clip [x] 1920x1080.mp4"), "1440p"},
+		{"nothing known", video(0, 0, "Clip [x].mp4"), ""},
+		{"converted to MP3", audio("mp3-320", "opus", 159.6), "Opus 160 kbps → MP3 320 kbps"},
+		{"kept as it is", audio("", "mp4a.40.2", 129.4), "AAC 129 kbps"},
+		{"chosen format", audio("fmt-251", "opus", 135), "Opus 135 kbps"},
+		{"codec without a bitrate", audio("", "vorbis", 0), "Vorbis"},
+		{"other codecs by name", audio("", "flac", 0), "FLAC"},
+		{"MP3 in MP4", audio("", "mp4a.6B", 128), "MP3 128 kbps"},
+		{"MP3 is copied, not converted", audio("mp3-320", "mp3", 128), "MP3 128 kbps"},
+		{"older audio job", audio("mp3-320", "", 0), ""},
+	} {
+		if got := gotText(tc.job); got != tc.want {
+			t.Errorf("%s: gotText = %q, want %q", tc.name, got, tc.want)
+		}
+	}
+
+	// An album whose tracks differ shows each codec once and the range.
+	album := audio("mp3-320", "opus,mp4a.40.2,opus", 104.3)
+	album.ABRMax = 159.6
+	if got := gotText(album); got != "Opus/AAC 104–160 kbps → MP3 320 kbps" {
+		t.Errorf("album: gotText = %q", got)
+	}
+	album.ACodec, album.ABRMax = "opus", 104.4
+	if got := gotText(album); got != "Opus 104 kbps → MP3 320 kbps" {
+		t.Errorf("album of one rate once rounded: gotText = %q", got)
+	}
 }
 
 func TestSearchIsCut(t *testing.T) {

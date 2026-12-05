@@ -40,7 +40,9 @@ func TestArgs(t *testing.T) {
 		{"--no-playlist"},
 		{"--paths", "/dl"},
 		{"--paths", "temp:/data/tmp/j1"},
-		{"--output", "%(title)s [%(id)s] %(resolution)s.%(ext)s"},
+		{"--output", "%(title).150B [%(id)s] %(resolution)s.%(ext)s"},
+		{"--print", "before_dl:ukai-meta height %(height)j"},
+		{"--print", "before_dl:ukai-meta abr %(abr)j", "--print", "before_dl:ukai-meta duration %(duration)j"},
 	} {
 		if !containsSeq(video, want) {
 			t.Errorf("video args lack %q", want)
@@ -86,11 +88,11 @@ func TestOutputTemplate(t *testing.T) {
 		quality string
 		want    string
 	}{
-		{false, "best", "%(title)s [%(id)s] %(resolution)s.%(ext)s"},
-		{false, "720", "%(title)s [%(id)s] %(resolution)s.%(ext)s"},
-		{true, "", "%(title)s [%(id)s] %(format_id)s.%(ext)s"},
-		{true, "fmt-140", "%(title)s [%(id)s] %(format_id)s.%(ext)s"},
-		{true, "mp3-320", "%(title)s [%(id)s] 320k.%(ext)s"},
+		{false, "best", "%(title).150B [%(id)s] %(resolution)s.%(ext)s"},
+		{false, "720", "%(title).150B [%(id)s] %(resolution)s.%(ext)s"},
+		{true, "", "%(title).150B [%(id)s] %(format_id)s.%(ext)s"},
+		{true, "fmt-140", "%(title).150B [%(id)s] %(format_id)s.%(ext)s"},
+		{true, "mp3-320", "%(title).150B [%(id)s] 320k.%(ext)s"},
 	} {
 		if got := outputTemplate(tc.audio, tc.quality); got != tc.want {
 			t.Errorf("outputTemplate(%v, %q) = %q, want %q", tc.audio, tc.quality, got, tc.want)
@@ -189,18 +191,27 @@ func TestParserMeta(t *testing.T) {
 		`ukai-meta title "Tab\there \"quoted\""`,
 		`ukai-meta uploader NA`,
 		`ukai-meta thumbnail "https://i.ytimg.com/vi/a1/hq720.jpg"`,
+		`ukai-meta width 3840`,
+		`ukai-meta height 2160`,
+		`ukai-meta acodec "opus"`,
+		`ukai-meta abr 159.6`,
 		`ukai-meta duration 19.5`,
 		`[download] ignored`,
 		`ukai-meta id "b2"`,
 		`ukai-meta title NA`,
 		`ukai-meta uploader "U"`,
 		`ukai-meta thumbnail NA`,
+		`ukai-meta width NA`,
+		`ukai-meta height NA`,
+		`ukai-meta acodec "none"`,
+		`ukai-meta abr Infinity`,
 		`ukai-meta duration NA`,
 	} {
 		p.line(l)
 	}
 	want := []Meta{
-		{ID: "a1", Title: "Tab\there \"quoted\"", Thumbnail: "https://i.ytimg.com/vi/a1/hq720.jpg", Duration: 19.5},
+		{ID: "a1", Title: "Tab\there \"quoted\"", Thumbnail: "https://i.ytimg.com/vi/a1/hq720.jpg", Duration: 19.5,
+			Width: 3840, Height: 2160, ACodec: "opus", ABR: 159.6},
 		{ID: "b2", Uploader: "U"},
 	}
 	if !slices.Equal(got, want) {
