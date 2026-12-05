@@ -46,6 +46,20 @@ func (f *fakeRunner) Run(ctx context.Context, req ytdlp.Request, h ytdlp.Handler
 		h.Progress(ytdlp.Progress{Downloaded: 10, Total: 40, Speed: 5, ETA: 6})
 		<-ctx.Done()
 		return ctx.Err()
+	case strings.HasSuffix(req.URL, "/album"):
+		// The first track finishes, the second is under way, and the third
+		// makes the run fail after its Meta.
+		h.Meta(ytdlp.Meta{ID: "t1", Title: "One", ACodec: "opus", ABR: 160})
+		h.File(filepath.Join(req.OutDir, "One [t1].opus"))
+		h.Meta(ytdlp.Meta{ID: "t2", Title: "Two", ACodec: "mp4a.40.2", ABR: 128})
+		h.Progress(ytdlp.Progress{Downloaded: 10, Total: 40, Speed: 5, ETA: 6})
+		if strings.Contains(req.URL, "/wait/") {
+			<-ctx.Done()
+			return ctx.Err()
+		}
+		h.File(filepath.Join(req.OutDir, "Two [t2].m4a"))
+		h.Meta(ytdlp.Meta{ID: "t3", Title: "Three", ACodec: "vorbis", ABR: 96})
+		return &ytdlp.Error{Message: "[example] t3: This video is unavailable"}
 	}
 	h.Meta(ytdlp.Meta{ID: "abc123", Title: "Example", Uploader: "Someone", Duration: 19, ACodec: "opus", ABR: 159.6})
 	h.Progress(ytdlp.Progress{Downloaded: 40, Total: 40, Speed: -1, ETA: 0})
@@ -201,7 +215,7 @@ func TestSubmitRunsJob(t *testing.T) {
 
 	v := find(m, j.ID)
 	if v.Title != "Example" || v.Uploader != "Someone" || v.VideoID != "abc123" || v.Duration != 19 ||
-		v.ACodec != "opus" || v.ABR != 159.6 {
+		!slices.Equal(v.Got, []store.Got{{ACodec: "opus", ABR: 159.6}}) {
 		t.Errorf("metadata = %+v", v.Job)
 	}
 	if len(v.Files) != 1 || v.Files[0] != "Example [abc123].mp3" {
@@ -926,25 +940,81 @@ func TestClearFinishedTakesOneScope(t *testing.T) {
 	}
 }
 
-func TestNoteGotWidensForAnAlbum(t *testing.T) {
-	var j store.Job
-	noteGot(&j, ytdlp.Meta{Width: 1920, Height: 1080, ACodec: "opus", ABR: 130}, true)
-	noteGot(&j, ytdlp.Meta{Width: 1280, Height: 720, ACodec: "opus", ABR: 160}, false)
-	noteGot(&j, ytdlp.Meta{ACodec: "mp4a.40.2", ABR: 104}, false)
-	noteGot(&j, ytdlp.Meta{ACodec: "opus"}, false)
-	if j.Width != 1920 || j.Height != 1080 || j.ACodec != "opus,mp4a.40.2" || j.ABR != 104 || j.ABRMax != 160 {
-		t.Fatalf("after an album: %+v", j)
+func TestGotFollowsFinishedFiles(t *testing.T) {
+	e := newEnv(t)
+	m := e.manager(1, 10)
+	start(t, m)
+
+	// Each finished file takes the quality of its own track. The track that
+	// failed after its Meta stays out.
+	j, _ := m.Submit("https://example.com/album", store.KindAudio, "mp3-320")
+	waitFor(t, "failed", stateIs(m, j.ID, store.Failed))
+	v := find(m, j.ID)
+	want := []store.Got{{ACodec: "opus", ABR: 160}, {ACodec: "mp4a.40.2", ABR: 128}}
+	if !slices.Equal(v.Got, want) || len(v.Files) != 2 {
+		t.Fatalf("got %+v for files %q, want %+v", v.Got, v.Files, want)
 	}
 
-	// The first Meta of a new run replaces what an earlier run noted.
-	noteGot(&j, ytdlp.Meta{ACodec: "opus", ABR: 120}, true)
-	if j.Width != 0 || j.Height != 0 || j.ACodec != "opus" || j.ABR != 120 || j.ABRMax != 0 {
-		t.Fatalf("after a new run: %+v", j)
+	// While a track downloads, Live holds its quality, and progress keeps it.
+	w, _ := m.Submit("https://example.com/wait/album", store.KindAudio, "")
+	waitFor(t, "second track under way", func() bool {
+		l := find(m, w.ID).Live
+		return l != nil && l.Downloaded == 10
+	})
+	v = find(m, w.ID)
+	if c := v.Live.Current; c == nil || *c != (store.Got{ACodec: "mp4a.40.2", ABR: 128}) {
+		t.Fatalf("current = %+v, want the second track", c)
 	}
+	if !slices.Equal(v.Got, want[:1]) {
+		t.Fatalf("got while running = %+v, want the first track only", v.Got)
+	}
+	if err := m.Cancel(w.ID); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "canceled", stateIs(m, w.ID, store.Canceled))
+	if v := find(m, w.ID); !slices.Equal(v.Got, want[:1]) || v.Live != nil {
+		t.Fatalf("canceled job = %+v, live %v", v.Got, v.Live)
+	}
+}
 
-	// Tracks of one bitrate keep no range.
-	noteGot(&j, ytdlp.Meta{ACodec: "opus", ABR: 120}, false)
-	if j.ABR != 120 || j.ABRMax != 0 {
-		t.Fatalf("after a second track of the same bitrate: %+v", j)
+func TestRestartedJobDropsWhatItGotBefore(t *testing.T) {
+	e := newEnv(t)
+	at := time.Date(2026, 11, 12, 9, 0, 0, 0, time.UTC)
+	id := "20261112T090002Z-bbbbbbbb"
+	if err := e.store.SaveJobs([]store.Job{{
+		ID: id, URL: "https://example.com/fail", Kind: store.KindAudio, State: store.Running,
+		CreatedAt: at, StartedAt: at, Files: []string{"a.opus"}, Got: []store.Got{{ACodec: "opus", ABR: 160}},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	m := e.manager(1, 10)
+	start(t, m)
+	// The run fails before yt-dlp names any quality.
+	waitFor(t, "failed", stateIs(m, id, store.Failed))
+	if v := find(m, id); v.Got != nil || v.Files != nil {
+		t.Fatalf("failed job keeps the earlier attempt's %+v and %q", v.Got, v.Files)
+	}
+}
+
+func TestRestartedJobCanceledBeforeItRunsShowsNothing(t *testing.T) {
+	e := newEnv(t)
+	at := time.Date(2026, 11, 12, 9, 0, 0, 0, time.UTC)
+	id := "20261112T090002Z-bbbbbbbb"
+	if err := e.store.SaveJobs([]store.Job{{
+		ID: id, URL: "https://example.com/x", Kind: store.KindAudio, State: store.Running,
+		CreatedAt: at, StartedAt: at, Files: []string{"a.opus"}, Got: []store.Got{{ACodec: "opus", ABR: 159.6}}, Size: 10,
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	// Not started, so no worker takes the job before the cancel.
+	m := e.manager(1, 10)
+	if v := find(m, id); v.State != store.Queued || v.Files != nil || v.Got != nil || v.Size != 0 {
+		t.Fatalf("requeued job = %s %q %+v %d, want queued with nothing got", v.State, v.Files, v.Got, v.Size)
+	}
+	if err := m.Cancel(id); err != nil {
+		t.Fatal(err)
+	}
+	if v := find(m, id); v.State != store.Canceled || v.Files != nil || v.Got != nil || v.Size != 0 {
+		t.Fatalf("canceled job = %s %q %+v %d, want the earlier attempt dropped", v.State, v.Files, v.Got, v.Size)
 	}
 }

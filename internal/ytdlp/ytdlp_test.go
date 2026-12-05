@@ -40,7 +40,7 @@ func TestArgs(t *testing.T) {
 		{"--no-playlist"},
 		{"--paths", "/dl"},
 		{"--paths", "temp:/data/tmp/j1"},
-		{"--output", "%(title).150B [%(id)s] %(resolution)s.%(ext)s"},
+		{"--output", "%(ukai_title).180B [%(id)s] %(resolution)s.%(ext)s"},
 		{"--print", "before_dl:ukai-meta height %(height)j"},
 		{"--print", "before_dl:ukai-meta abr %(abr)j", "--print", "before_dl:ukai-meta duration %(duration)j"},
 	} {
@@ -54,6 +54,30 @@ func TestArgs(t *testing.T) {
 
 	if !containsSeq(video, []string{"--format", "bv*+ba/b"}) || slices.Contains(video, "--format-sort") {
 		t.Errorf("best video args: %q", video)
+	}
+}
+
+func TestTitleArgs(t *testing.T) {
+	a := Args(Request{URL: "https://example.com/v", OutDir: "/dl", TempDir: "/t"})
+	if !containsSeq(a, []string{"--parse-metadata", "title:(?s)(?P<ukai_title>.+)"}) {
+		t.Errorf("args do not copy the title: %q", a)
+	}
+	// What yt-dlp's sanitize_filename puts in a name for each character.
+	for _, tc := range []struct {
+		re   string
+		with rune
+	}{
+		{`/`, 0x29f8}, {`\\`, 0x29f9}, {`"`, 0xff02}, {`\*`, 0xff0a}, {`:`, 0xff1a},
+		{`<`, 0xff1c}, {`>`, 0xff1e}, {`\?`, 0xff1f}, {`\|`, 0xff5c},
+	} {
+		if !containsSeq(a, []string{"--replace-in-metadata", "ukai_title", tc.re, string(tc.with)}) {
+			t.Errorf("args do not replace %s with %U", tc.re, tc.with)
+		}
+	}
+	// A time's colons become "_" before the other colons change.
+	stamp, colon := slices.Index(a, "(?<=[0-9]):(?=[0-9])"), slices.Index(a, ":")
+	if stamp < 0 || a[stamp+1] != "_" || colon < stamp {
+		t.Errorf("args do not replace a time's colons first: %q", a)
 	}
 }
 
@@ -88,11 +112,11 @@ func TestOutputTemplate(t *testing.T) {
 		quality string
 		want    string
 	}{
-		{false, "best", "%(title).150B [%(id)s] %(resolution)s.%(ext)s"},
-		{false, "720", "%(title).150B [%(id)s] %(resolution)s.%(ext)s"},
-		{true, "", "%(title).150B [%(id)s] %(format_id)s.%(ext)s"},
-		{true, "fmt-140", "%(title).150B [%(id)s] %(format_id)s.%(ext)s"},
-		{true, "mp3-320", "%(title).150B [%(id)s] 320k.%(ext)s"},
+		{false, "best", "%(ukai_title).180B [%(id)s] %(resolution)s.%(ext)s"},
+		{false, "720", "%(ukai_title).180B [%(id)s] %(resolution)s.%(ext)s"},
+		{true, "", "%(ukai_title).180B [%(id)s] %(format_id)s.%(ext)s"},
+		{true, "fmt-140", "%(ukai_title).180B [%(id)s] %(format_id)s.%(ext)s"},
+		{true, "mp3-320", "%(ukai_title).180B [%(id)s] 320k.%(ext)s"},
 	} {
 		if got := outputTemplate(tc.audio, tc.quality); got != tc.want {
 			t.Errorf("outputTemplate(%v, %q) = %q, want %q", tc.audio, tc.quality, got, tc.want)

@@ -592,7 +592,7 @@ func metaText(v jobs.View) string {
 	if v.Duration > 0 {
 		parts = append(parts, clock(v.Duration))
 	}
-	if q := gotText(v.Job); q != "" {
+	if q := gotText(v); q != "" {
 		parts = append(parts, q)
 	}
 	if v.Size > 0 {
@@ -604,80 +604,145 @@ func metaText(v jobs.View) string {
 // gotText says what quality a job got. Its badge shows only the quality asked
 // for, such as "Up to 2160p" or "MP3 320 kbps": a video says its size, and an
 // audio job the stream it took, then what that stream became when converted,
-// e.g. "Opus 160 kbps → MP3 320 kbps". An album whose tracks differ shows the
-// range, "Opus 104–160 kbps". yt-dlp copies an MP3 stream into MP3 rather
-// than convert it, so that shows the stream alone.
-func gotText(j store.Job) string {
-	if j.Kind == store.KindVideo {
-		return resolution(j)
-	}
-	codec := codecNames(j.ACodec)
-	src := codec
-	if lo, hi := int(j.ABR+0.5), int(j.ABRMax+0.5); lo > 0 {
-		rate := strconv.Itoa(lo)
-		if hi > lo {
-			rate += "–" + strconv.Itoa(hi)
-		}
-		src = strings.TrimSpace(src + " " + rate + " kbps")
-	}
-	if src == "" {
+// e.g. "Opus 160 kbps → MP3 320 kbps". It counts each file done and, while
+// the job runs, the video or track it is on; a track that failed is not
+// counted. Files that differ, as an album's can, show the range: "720p–2160p",
+// or "Opus 104–160 kbps" for each codec. yt-dlp copies an MP3 stream into
+// MP3 rather than convert it, so such a track is listed apart:
+// "Opus 160 kbps → MP3 320 kbps, MP3 128 kbps". A queued job shows nothing:
+// it has not got anything yet in this attempt.
+func gotText(v jobs.View) string {
+	if v.State == store.Queued {
 		return ""
 	}
-	if kbps, ok := strings.CutPrefix(j.Quality, "mp3-"); ok && codec != "MP3" {
-		return src + " → MP3 " + kbps + " kbps"
+	var cur *store.Got
+	if v.Live != nil {
+		cur = v.Live.Current
 	}
-	return src
+	if v.Kind == store.KindVideo {
+		return videoText(v.Files, v.Got, cur)
+	}
+	got := v.Got
+	if cur != nil {
+		got = append(slices.Clone(got), *cur)
+	}
+	return audioText(got, v.Quality)
+}
+
+// videoText names the size of each video, by the shorter side the way its
+// quality is capped: yt-dlp's res sort counts that side, so a portrait
+// 1080x1920 is 1080p. With one side known it takes that one. A file whose
+// size yt-dlp did not report, as for jobs that ran before ukai noted it, has
+// the size at the end of its name, where the output template has always put
+// it.
+func videoText(files []string, got []store.Got, cur *store.Got) string {
+	var lo, hi int
+	note := func(side int) {
+		if side <= 0 {
+			return
+		}
+		if lo == 0 || side < lo {
+			lo = side
+		}
+		hi = max(hi, side)
+	}
+	for i, f := range files {
+		var g store.Got
+		if i < len(got) {
+			g = got[i]
+		}
+		side := shortSide(g.Width, g.Height)
+		if side == 0 {
+			side = nameSide(f)
+		}
+		note(side)
+	}
+	if cur != nil {
+		note(shortSide(cur.Width, cur.Height))
+	}
+	switch {
+	case lo == 0:
+		return ""
+	case hi > lo:
+		return strconv.Itoa(lo) + "p–" + strconv.Itoa(hi) + "p"
+	}
+	return strconv.Itoa(lo) + "p"
+}
+
+func shortSide(w, h int) int {
+	if w > 0 && h > 0 {
+		return min(w, h)
+	}
+	return max(w, h, 0)
 }
 
 // nameSize finds the size yt-dlp put at the end of a video file's name:
 // "3840x2160", or "720p" when it lacked the width.
 var nameSize = regexp.MustCompile(` (?:(\d+)x(\d+)|(\d+)p)\.[0-9A-Za-z]+$`)
 
-// resolution names a video's size the way its quality is capped, e.g.
-// "2160p": by its shorter side, which yt-dlp's res sort counts, so a portrait
-// 1080x1920 is 1080p, or by the one side known. A job that ran before ukai
-// noted the size has it at the end of its file's name, where the output
-// template has always put it.
-func resolution(j store.Job) string {
-	w, h := j.Width, j.Height
-	if h == 0 {
-		for _, f := range j.Files {
-			m := nameSize.FindStringSubmatch(path.Base(f))
-			if m == nil {
-				continue
-			}
-			if m[3] != "" {
-				h, _ = strconv.Atoi(m[3])
-			} else {
-				w, _ = strconv.Atoi(m[1])
-				h, _ = strconv.Atoi(m[2])
-			}
-			break
-		}
+func nameSide(file string) int {
+	m := nameSize.FindStringSubmatch(path.Base(file))
+	if m == nil {
+		return 0
 	}
-	side := h
-	switch {
-	case w > 0 && h > 0:
-		side = min(w, h)
-	case h <= 0:
-		side = w
+	if m[3] != "" {
+		h, _ := strconv.Atoi(m[3])
+		return h
 	}
-	if side <= 0 {
-		return ""
-	}
-	return strconv.Itoa(side) + "p"
+	w, _ := strconv.Atoi(m[1])
+	h, _ := strconv.Atoi(m[2])
+	return shortSide(w, h)
 }
 
-// codecNames names the codecs in a comma-separated list, each once, e.g.
-// "opus,mp4a.40.2" as "Opus/AAC".
-func codecNames(list string) string {
-	var names []string
-	for _, c := range strings.Split(list, ",") {
-		if n := codecName(c); n != "" && !slices.Contains(names, n) {
-			names = append(names, n)
+// audioText names the audio streams taken, one codec at a time in the order
+// first seen, each with its bitrate or range of bitrates. With an MP3
+// quality, the streams converted come first, then what they became, then
+// the MP3 streams yt-dlp copied as they were.
+func audioText(got []store.Got, quality string) string {
+	type stream struct {
+		name   string
+		lo, hi float64
+	}
+	var streams []*stream
+	for _, g := range got {
+		name := codecName(g.ACodec)
+		i := slices.IndexFunc(streams, func(s *stream) bool { return s.name == name })
+		if i < 0 {
+			i = len(streams)
+			streams = append(streams, &stream{name: name})
+		}
+		s := streams[i]
+		if g.ABR > 0 {
+			if s.lo == 0 || g.ABR < s.lo {
+				s.lo = g.ABR
+			}
+			s.hi = max(s.hi, g.ABR)
 		}
 	}
-	return strings.Join(names, "/")
+	kbps, toMP3 := strings.CutPrefix(quality, "mp3-")
+	var converted, kept []string
+	for _, s := range streams {
+		text := s.name
+		if lo, hi := int(s.lo+0.5), int(s.hi+0.5); lo > 0 {
+			rate := strconv.Itoa(lo)
+			if hi > lo {
+				rate += "–" + strconv.Itoa(hi)
+			}
+			text = strings.TrimSpace(text + " " + rate + " kbps")
+		}
+		switch {
+		case text == "":
+		case toMP3 && s.name != "MP3":
+			converted = append(converted, text)
+		default:
+			kept = append(kept, text)
+		}
+	}
+	var parts []string
+	if len(converted) > 0 {
+		parts = append(parts, strings.Join(converted, ", ")+" → MP3 "+kbps+" kbps")
+	}
+	return strings.Join(append(parts, kept...), ", ")
 }
 
 // codecName names an audio codec as yt-dlp reports it, such as "opus" or

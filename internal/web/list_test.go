@@ -321,55 +321,84 @@ func TestMetaLine(t *testing.T) {
 	}
 
 	// The quality got sits between the length and the size.
-	v.ACodec, v.ABR, v.Quality = "opus", 159.6, "mp3-320"
+	v.Quality, v.Files = "mp3-320", []string{"A [a] 320k.mp3"}
+	v.Got = []store.Got{{ACodec: "opus", ABR: 159.6}}
 	if got := metaText(v); got != "Some Channel · 3:42 · Opus 160 kbps → MP3 320 kbps · 5.0 MiB" {
 		t.Fatalf("meta = %q", got)
 	}
 }
 
 func TestGotText(t *testing.T) {
-	video := func(w, h int, files ...string) store.Job {
-		return store.Job{Kind: store.KindVideo, Quality: "2160", Width: w, Height: h, Files: files}
+	video := func(files []string, got ...store.Got) jobs.View {
+		return jobs.View{Job: store.Job{Kind: store.KindVideo, Quality: "2160", State: store.Done, Files: files, Got: got}}
 	}
-	audio := func(q, codec string, abr float64) store.Job {
-		return store.Job{Kind: store.KindAudio, Quality: q, ACodec: codec, ABR: abr}
+	one := func(w, h int) jobs.View {
+		return video([]string{"Clip [x].mp4"}, store.Got{Width: w, Height: h})
 	}
+	audio := func(q string, got ...store.Got) jobs.View {
+		files := make([]string, len(got))
+		return jobs.View{Job: store.Job{Kind: store.KindAudio, Quality: q, State: store.Done, Files: files, Got: got}}
+	}
+	a := func(codec string, abr float64) store.Got { return store.Got{ACodec: codec, ABR: abr} }
+	older := audio("mp3-320")
+	older.Files = []string{"A [a] 320k.mp3"}
 	for _, tc := range []struct {
 		name string
-		job  store.Job
+		view jobs.View
 		want string
 	}{
-		{"landscape", video(3840, 2160), "2160p"},
-		{"portrait by its shorter side", video(1080, 1920), "1080p"},
-		{"height alone", video(0, 720), "720p"},
-		{"width alone", video(1080, 0), "1080p"},
-		{"older job, from its file name", video(0, 0, "Hana_bi/Clip [x] 1920x1080.mp4"), "1080p"},
-		{"older job, name without the width", video(0, 0, "Clip [x] 720p.webm"), "720p"},
-		{"noted size wins over the name", video(2560, 1440, "Clip [x] 1920x1080.mp4"), "1440p"},
-		{"nothing known", video(0, 0, "Clip [x].mp4"), ""},
-		{"converted to MP3", audio("mp3-320", "opus", 159.6), "Opus 160 kbps → MP3 320 kbps"},
-		{"kept as it is", audio("", "mp4a.40.2", 129.4), "AAC 129 kbps"},
-		{"chosen format", audio("fmt-251", "opus", 135), "Opus 135 kbps"},
-		{"codec without a bitrate", audio("", "vorbis", 0), "Vorbis"},
-		{"other codecs by name", audio("", "flac", 0), "FLAC"},
-		{"MP3 in MP4", audio("", "mp4a.6B", 128), "MP3 128 kbps"},
-		{"MP3 is copied, not converted", audio("mp3-320", "mp3", 128), "MP3 128 kbps"},
-		{"older audio job", audio("mp3-320", "", 0), ""},
+		{"landscape", one(3840, 2160), "2160p"},
+		{"portrait by its shorter side", one(1080, 1920), "1080p"},
+		{"height alone", one(0, 720), "720p"},
+		{"width alone", one(1080, 0), "1080p"},
+		{"older job, from its file name", video([]string{"Hana_bi/Clip [x] 1920x1080.mp4"}), "1080p"},
+		{"older job, name without the width", video([]string{"Clip [x] 720p.webm"}), "720p"},
+		{"noted size wins over the name", video([]string{"Clip [x] 1920x1080.mp4"}, store.Got{Width: 2560, Height: 1440}), "1440p"},
+		{"nothing known", video([]string{"Clip [x].mp4"}), ""},
+		{"videos that differ", video([]string{"A [a] 3840x2160.webm", "B [b] 1280x720.mp4"},
+			store.Got{Width: 3840, Height: 2160}, store.Got{Width: 1280, Height: 720}), "720p–2160p"},
+		{"one size noted, one from a name", video([]string{"A [a].webm", "B [b] 1280x720.mp4"},
+			store.Got{Width: 3840, Height: 2160}), "720p–2160p"},
+		{"converted to MP3", audio("mp3-320", a("opus", 159.6)), "Opus 160 kbps → MP3 320 kbps"},
+		{"kept as it is", audio("", a("mp4a.40.2", 129.4)), "AAC 129 kbps"},
+		{"chosen format", audio("fmt-251", a("opus", 135)), "Opus 135 kbps"},
+		{"codec without a bitrate", audio("", a("vorbis", 0)), "Vorbis"},
+		{"other codecs by name", audio("", a("flac", 0)), "FLAC"},
+		{"MP3 in MP4", audio("", a("mp4a.6B", 128)), "MP3 128 kbps"},
+		{"MP3 is copied, not converted", audio("mp3-320", a("mp3", 128)), "MP3 128 kbps"},
+		{"older audio job", older, ""},
+		{"nothing known of the stream", audio("mp3-320", a("", 0)), ""},
+		{"album of one codec", audio("mp3-320", a("opus", 104.3), a("opus", 159.6), a("opus", 130)), "Opus 104–160 kbps → MP3 320 kbps"},
+		{"one rate once rounded", audio("", a("opus", 104.4), a("opus", 103.6)), "Opus 104 kbps"},
+		{"each codec with its own rates", audio("", a("opus", 160), a("mp4a.40.2", 128), a("opus", 104)), "Opus 104–160 kbps, AAC 128 kbps"},
+		{"copied MP3 listed apart", audio("mp3-320", a("mp3", 128), a("opus", 160), a("mp4a.40.2", 96)),
+			"Opus 160 kbps, AAC 96 kbps → MP3 320 kbps, MP3 128 kbps"},
+		{"only copied MP3", audio("mp3-320", a("mp3", 128), a("mp4a.69", 192)), "MP3 128–192 kbps"},
 	} {
-		if got := gotText(tc.job); got != tc.want {
+		if got := gotText(tc.view); got != tc.want {
 			t.Errorf("%s: gotText = %q, want %q", tc.name, got, tc.want)
 		}
 	}
 
-	// An album whose tracks differ shows each codec once and the range.
-	album := audio("mp3-320", "opus,mp4a.40.2,opus", 104.3)
-	album.ABRMax = 159.6
-	if got := gotText(album); got != "Opus/AAC 104–160 kbps → MP3 320 kbps" {
-		t.Errorf("album: gotText = %q", got)
+	// A running job adds the video or track it is on.
+	run := audio("", a("opus", 160))
+	run.State = store.Running
+	run.Live = &jobs.Live{Current: &store.Got{ACodec: "mp4a.40.2", ABR: 128}}
+	if got := gotText(run); got != "Opus 160 kbps, AAC 128 kbps" {
+		t.Errorf("running album: gotText = %q", got)
 	}
-	album.ACodec, album.ABRMax = "opus", 104.4
-	if got := gotText(album); got != "Opus 104 kbps → MP3 320 kbps" {
-		t.Errorf("album of one rate once rounded: gotText = %q", got)
+	runVideo := video([]string{"A [a] 1920x1080.mp4"}, store.Got{Width: 1920, Height: 1080})
+	runVideo.State = store.Running
+	runVideo.Live = &jobs.Live{Current: &store.Got{Width: 3840, Height: 2160}}
+	if got := gotText(runVideo); got != "1080p–2160p" {
+		t.Errorf("running videos: gotText = %q", got)
+	}
+
+	// A queued job has got nothing yet, whatever an earlier attempt left.
+	queued := audio("mp3-320", a("opus", 160))
+	queued.State = store.Queued
+	if got := gotText(queued); got != "" {
+		t.Errorf("queued: gotText = %q", got)
 	}
 }
 

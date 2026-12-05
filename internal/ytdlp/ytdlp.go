@@ -164,15 +164,15 @@ const progressTemplate = "download:ukai-progress %(progress.downloaded_bytes)s %
 // quality, the same video in a second quality gets the first file's name:
 // yt-dlp then skips a video as already downloaded and overwrites an audio file.
 //
-// The title is cut to 150 bytes, not characters: file systems allow 255
+// The title is cut to 180 bytes, not characters: file systems allow 255
 // bytes in a name, and a Japanese title of 85 characters already fills them.
 // The rest of the name takes up to about 60: " [id] 3840x2160", the
-// extension and, while downloading, ".f401" and ".part", or "-Frag12.part"
-// for a fragment. yt-dlp cuts before it turns characters such as "/", ":"
-// and "|" into 3-byte ones like "⧸", so the margin left lets a title grow by
-// that for about twenty of them.
+// extension and, while downloading, ".f401.webm.part", or
+// "-Frag1234.part" after that for a fragment. yt-dlp cuts a name before it
+// turns characters such as "/", ":" and "|" into 3-byte look-alikes, so the
+// name uses a copy of the title that already has them (see titleArgs).
 func outputTemplate(audio bool, q string) string {
-	const base = "%(title).150B [%(id)s]"
+	const base = "%(ukai_title).180B [%(id)s]"
 	switch {
 	case !audio:
 		// " 1920x1080". yt-dlp falls back to "720p" or "unknown" when it
@@ -208,12 +208,42 @@ func Args(req Request) []string {
 		"--paths", "temp:" + req.TempDir,
 		"--output", outputTemplate(req.Audio, req.Quality),
 	}
+	args = append(args, titleArgs()...)
 	if req.Archive != "" {
 		args = append(args, "--download-archive", req.Archive)
 	}
 	args = append(args, qualityArgs(req.Audio, req.Quality)...)
 	// "--" ends the options, so a URL can never be read as one.
 	return append(args, "--", req.URL)
+}
+
+// titleArgs copies the title into ukai_title for the file name, with the
+// characters yt-dlp changes in a name already changed the way it does: "/"
+// and "\" into "⧸" and "⧹", the rest of `"*:<>?|` into their full-width
+// forms, and ":" between digits, as in a time, into "_". yt-dlp cuts the
+// title in a name to 180 bytes before it changes those, and each such byte
+// that became 3 could push the name past 255. What else it changes in a name
+// only gets shorter. The title shown on the page stays as it was.
+func titleArgs() []string {
+	args := []string{
+		"--parse-metadata", "title:(?s)(?P<ukai_title>.+)",
+		"--replace-in-metadata", "ukai_title", "(?<=[0-9]):(?=[0-9])", "_",
+	}
+	for _, c := range `/\"*:<>?|` {
+		args = append(args, "--replace-in-metadata", "ukai_title", regexp.QuoteMeta(string(c)), string(lookAlike(c)))
+	}
+	return args
+}
+
+// lookAlike is what yt-dlp's sanitize_filename puts in a name for c.
+func lookAlike(c rune) rune {
+	switch c {
+	case '/':
+		return 0x29f8
+	case '\\':
+		return 0x29f9
+	}
+	return c + 0xfee0
 }
 
 // qualityArgs picks formats. Video takes the best video and audio streams,

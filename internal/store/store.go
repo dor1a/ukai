@@ -38,6 +38,16 @@ const (
 	Canceled State = "canceled"
 )
 
+// Got is the quality yt-dlp picked for one file: the size in pixels of the
+// video, and the codec and average bitrate in kbps of the audio before any
+// conversion. Each is empty when unknown.
+type Got struct {
+	Width  int     `json:"width,omitempty"`
+	Height int     `json:"height,omitempty"`
+	ACodec string  `json:"acodec,omitempty"`
+	ABR    float64 `json:"abr,omitempty"`
+}
+
 // Job is one download request and what came of it.
 type Job struct {
 	ID   string `json:"id"`
@@ -53,20 +63,11 @@ type Job struct {
 	Thumbnail string `json:"thumbnail,omitempty"`
 	// Duration is in seconds.
 	Duration float64 `json:"duration,omitempty"`
-	// Width and Height are the size in pixels of the video yt-dlp picked.
-	// ACodec and ABR are the codec and average bitrate in kbps of the audio
-	// stream it picked, before any conversion. An album's tracks can differ:
-	// ACodec then lists each codec once, separated by commas, and ABR and
-	// ABRMax are the lowest and highest bitrate. ABRMax is 0 when all were
-	// the same. Each is empty when unknown, and jobs that ran before ukai
-	// noted them have none of them.
-	Width  int     `json:"width,omitempty"`
-	Height int     `json:"height,omitempty"`
-	ACodec string  `json:"acodec,omitempty"`
-	ABR    float64 `json:"abr,omitempty"`
-	ABRMax float64 `json:"abr_max,omitempty"`
 	// Files are paths relative to the download directory.
 	Files []string `json:"files,omitempty"`
+	// Got is the quality yt-dlp picked for each of Files, in the same order.
+	// Jobs that ran before ukai noted it have none.
+	Got []Got `json:"got,omitempty"`
 	// Size is the total size of Files in bytes when they were written.
 	Size int64 `json:"size,omitempty"`
 	// Sub is the ID of the subscription that queued the job, SubName its

@@ -72,6 +72,11 @@ type Live struct {
 	Speed float64
 	// ETA is in seconds, -1 when unknown.
 	ETA float64
+	// Current is the quality picked for the video or track being downloaded,
+	// nil until yt-dlp reports it and again once its file is done. It joins
+	// the job's Got only then, so a track that fails never counts. It is
+	// replaced, never changed in place, so a copy of Live can share it.
+	Current *store.Got
 }
 
 // Percent returns progress from 0 to 100, or -1 when the size is unknown.
@@ -188,8 +193,12 @@ func New(opt Options) (*Manager, error) {
 			j.Sub, j.SubName, j.Folder = "", "", ""
 		}
 		if j.State == store.Running {
+			// It runs again from the start, as a retried job does, so what the
+			// stopped attempt got is not shown as its result, even when the
+			// job is canceled before it runs.
 			j.State = store.Queued
 			j.StartedAt = time.Time{}
+			j.Files, j.Got, j.Size = nil, nil, 0
 		}
 		m.jobs = append(m.jobs, &j)
 	}
@@ -397,9 +406,7 @@ func (m *Manager) Retry(id string) error {
 	j.State = store.Queued
 	j.CreatedAt = m.now()
 	j.StartedAt, j.FinishedAt = time.Time{}, time.Time{}
-	j.Error, j.Files, j.Size = "", nil, 0
-	// The quality got belongs to the attempt that got it.
-	j.Width, j.Height, j.ACodec, j.ABR, j.ABRMax = 0, 0, "", 0, 0
+	j.Error, j.Files, j.Got, j.Size = "", nil, nil, 0
 	m.jobs = slices.DeleteFunc(m.jobs, func(x *store.Job) bool { return x == j })
 	m.jobs = append([]*store.Job{j}, m.jobs...)
 	m.pending = append(m.pending, id)
@@ -668,6 +675,7 @@ func (m *Manager) List() []View {
 func (m *Manager) viewLocked(j *store.Job) View {
 	v := View{Job: *j}
 	v.Files = slices.Clone(j.Files)
+	v.Got = slices.Clone(j.Got)
 	if l := m.live[j.ID]; l != nil {
 		c := *l
 		v.Live = &c
@@ -760,7 +768,7 @@ func (m *Manager) take(ctx context.Context) (string, context.Context, context.Ca
 		j.State = store.Running
 		j.StartedAt = m.now()
 		j.Error = ""
-		j.Files = nil
+		j.Files, j.Got = nil, nil
 		j.Size = 0
 		m.live[id] = &Live{Total: -1, Speed: -1, ETA: -1}
 		jctx, cancel := context.WithCancel(ctx)
@@ -785,37 +793,6 @@ func (m *Manager) take(ctx context.Context) (string, context.Context, context.Ca
 	return "", nil, nil, ytdlp.Request{}, false
 }
 
-// noteGot records the quality yt-dlp picked for one video or track. The first
-// of a run replaces the job's; each later track of an album adds its audio
-// codec when new and widens the bitrate to the lowest and highest seen, so an
-// album of Opus at 104 and 160 kbps keeps both ends. A video keeps the size of
-// the first.
-func noteGot(j *store.Job, md ytdlp.Meta, first bool) {
-	if first {
-		j.Width, j.Height, j.ACodec, j.ABR, j.ABRMax = md.Width, md.Height, md.ACodec, md.ABR, 0
-		return
-	}
-	if md.ACodec != "" && !slices.Contains(strings.Split(j.ACodec, ","), md.ACodec) {
-		if j.ACodec == "" {
-			j.ACodec = md.ACodec
-		} else {
-			j.ACodec += "," + md.ACodec
-		}
-	}
-	if md.ABR <= 0 {
-		return
-	}
-	lo, hi := j.ABR, max(j.ABRMax, j.ABR)
-	if lo == 0 || md.ABR < lo {
-		lo = md.ABR
-	}
-	hi = max(hi, md.ABR)
-	j.ABR, j.ABRMax = lo, 0
-	if hi > lo {
-		j.ABRMax = hi
-	}
-}
-
 func (m *Manager) run(ctx, jctx context.Context, cancel context.CancelFunc, id string, req ytdlp.Request) {
 	defer cancel()
 	err := checkPlaces(req)
@@ -823,22 +800,27 @@ func (m *Manager) run(ctx, jctx context.Context, cancel context.CancelFunc, id s
 		err = os.MkdirAll(req.TempDir, 0o750)
 	}
 	if err == nil {
-		// An album reports one Meta per track. The first of this run replaces
-		// what an earlier run noted; later ones widen it (see noteGot).
-		first := true
+		// An album reports one Meta per track, and one File per track that
+		// finished. Only those Files take a quality into Got, so the quality of
+		// a track that failed stays out of it. Both calls come from the one
+		// goroutine that reads yt-dlp's output.
+		var cur store.Got
 		err = m.opt.Runner.Run(jctx, req, ytdlp.Handler{
 			Meta: func(md ytdlp.Meta) {
+				cur = store.Got{Width: md.Width, Height: md.Height, ACodec: md.ACodec, ABR: md.ABR}
 				m.update(id, func(j *store.Job) {
 					j.VideoID, j.Title, j.Uploader, j.Duration = md.ID, md.Title, md.Uploader, md.Duration
 					j.Thumbnail = md.Thumbnail
-					noteGot(j, md, first)
+					if l := m.live[id]; l != nil {
+						c := cur
+						l.Current = &c
+					}
 				})
-				first = false
 			},
 			Progress: func(p ytdlp.Progress) {
 				m.mu.Lock()
 				if l := m.live[id]; l != nil {
-					*l = Live{Downloaded: p.Downloaded, Total: p.Total, Speed: p.Speed, ETA: p.ETA}
+					l.Downloaded, l.Total, l.Speed, l.ETA = p.Downloaded, p.Total, p.Speed, p.ETA
 				}
 				m.mu.Unlock()
 			},
@@ -847,9 +829,15 @@ func (m *Manager) run(ctx, jctx context.Context, cancel context.CancelFunc, id s
 				if info, err := os.Stat(path); err == nil {
 					n = info.Size()
 				}
+				got := cur
+				cur = store.Got{}
 				m.update(id, func(j *store.Job) {
 					j.Files = append(j.Files, m.relative(path))
+					j.Got = append(j.Got, got)
 					j.Size += n
+					if l := m.live[id]; l != nil {
+						l.Current = nil
+					}
 				})
 			},
 		})
