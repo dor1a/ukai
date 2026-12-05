@@ -90,7 +90,10 @@ document.addEventListener("htmx:beforeSwap", function (event) {
 // across the list's refreshes. Until the viewer toggles it, it follows the
 // page, which opens it while one of its downloads is queued or running.
 // Only a click on its summary counts: a refresh that brings in an open list
-// fires a toggle event too.
+// fires a toggle event too. The state goes back on at htmx:afterSwap, which
+// htmx fires in the same task that inserts the new list. htmx:afterSettle
+// comes 20ms later, after the browser has painted the list open, so a folded
+// list flashed open on every refresh.
 var subJobsOpen = {};
 
 document.addEventListener("click", function (event) {
@@ -102,7 +105,7 @@ document.addEventListener("click", function (event) {
   }
 }, true);
 
-document.addEventListener("htmx:afterSettle", function () {
+document.addEventListener("htmx:afterSwap", function () {
   var lists = document.querySelectorAll("details.sub-jobs[data-sub]");
   for (var i = 0; i < lists.length; i++) {
     var id = lists[i].getAttribute("data-sub");
