@@ -453,9 +453,21 @@ details.sub-jobs > summary { width: max-content; cursor: pointer; color: var(--m
 details.sub-jobs[open] > summary { margin-bottom: 8px; }
 details.sub-jobs .sub-clear { display: flex; justify-content: flex-end; margin: 0 0 8px; }
 details.sub-jobs .rows { background: var(--bg); box-shadow: none; }
-.sub-pages { display: flex; gap: 12px; align-items: center; justify-content: center; margin-top: 8px; color: var(--muted); font-size: 13px; }
-.sub-pages a { color: inherit; text-decoration: none; padding: 2px 8px; }
-.sub-pages a:hover { text-decoration: underline; }
+/* Its page links: on hover a chevron grows a tail and steps the way it goes. */
+.sub-pages { display: flex; align-items: center; gap: 10px; width: max-content; margin: 10px auto 0; padding: 3px; border: 1px solid var(--line); border-radius: 999px; background: var(--panel); box-shadow: var(--shadow); }
+.pager-count { min-width: 52px; text-align: center; font-size: 14px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.pager-count b { color: var(--text); font-weight: 700; }
+.pager-btn { width: 30px; height: 30px; display: inline-grid; place-items: center; border-radius: 50%; color: var(--accent); background: var(--accent-weak); text-decoration: none; transition: background-color 0.15s, color 0.15s; }
+.pager-btn svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; overflow: visible; }
+.pager-btn path { transition: transform 0.18s ease, stroke-dashoffset 0.18s ease; }
+.pager-btn .tail { stroke-dasharray: 13; stroke-dashoffset: 13; }
+a.pager-btn:hover, a.pager-btn:focus-visible { background: var(--accent); color: var(--accent-ink); }
+a.pager-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+a.pager-btn:hover .tail, a.pager-btn:focus-visible .tail { stroke-dashoffset: 0; }
+a.pager-btn.prev:hover .head, a.pager-btn.prev:focus-visible .head { transform: translateX(-3px); }
+a.pager-btn.next:hover .head, a.pager-btn.next:focus-visible .head { transform: translateX(3px); }
+span.pager-btn { color: var(--muted); background: transparent; opacity: 0.35; }
+@media (prefers-reduced-motion: reduce) { .pager-btn, .pager-btn path { transition: none; } }
 
 .avatar {
   width: 44px;

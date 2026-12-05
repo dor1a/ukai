@@ -114,10 +114,11 @@
         {{end}}
         </ol>
         {{if gt .Pages 1}}
+        {{/* An end with nowhere to go keeps a faded circle, so the group keeps its shape. */}}
         <nav class="sub-pages">
-          {{if gt .Page 1}}<a href="/subs{{.PrevURL}}" hx-get="/subs/list{{.PrevURL}}" hx-target="#subs" hx-swap="outerHTML" hx-sync="#subs:replace" hx-push-url="/subs{{.PrevURL}}" title="{{t "Previous page"}}" aria-label="{{t "Previous page"}}">←</a>{{end}}
-          <span>{{.Page}} / {{.Pages}}</span>
-          {{if lt .Page .Pages}}<a href="/subs{{.NextURL}}" hx-get="/subs/list{{.NextURL}}" hx-target="#subs" hx-swap="outerHTML" hx-sync="#subs:replace" hx-push-url="/subs{{.NextURL}}" title="{{t "Next page"}}" aria-label="{{t "Next page"}}">→</a>{{end}}
+          {{if gt .Page 1}}<a class="pager-btn prev" href="/subs{{.PrevURL}}" hx-get="/subs/list{{.PrevURL}}" hx-target="#subs" hx-swap="outerHTML" hx-sync="#subs:replace" hx-push-url="/subs{{.PrevURL}}" title="{{t "Previous page"}}" aria-label="{{t "Previous page"}}">{{else}}<span class="pager-btn prev" aria-hidden="true">{{end}}<svg viewBox="0 0 24 24" aria-hidden="true"><path class="tail" d="M19.5 12H6.5"/><path class="head" d="M15 6l-6 6 6 6"/></svg>{{if gt .Page 1}}</a>{{else}}</span>{{end}}
+          <span class="pager-count"><b>{{.Page}}</b> / {{.Pages}}</span>
+          {{if lt .Page .Pages}}<a class="pager-btn next" href="/subs{{.NextURL}}" hx-get="/subs/list{{.NextURL}}" hx-target="#subs" hx-swap="outerHTML" hx-sync="#subs:replace" hx-push-url="/subs{{.NextURL}}" title="{{t "Next page"}}" aria-label="{{t "Next page"}}">{{else}}<span class="pager-btn next" aria-hidden="true">{{end}}<svg viewBox="0 0 24 24" aria-hidden="true"><path class="tail" d="M4.5 12h13"/><path class="head" d="M9 6l6 6-6 6"/></svg>{{if lt .Page .Pages}}</a>{{else}}</span>{{end}}
         </nav>
         {{end}}
       </details>

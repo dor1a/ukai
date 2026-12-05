@@ -267,21 +267,24 @@ func TestSubsListPagesTheirDownloads(t *testing.T) {
 	}
 
 	b := page("/subs/list", nil)
-	has(b, `<summary>45 downloads</summary>`, `<span>1 / 3</span>`, "Song 45", "Song 26",
+	has(b, `<summary>45 downloads</summary>`, `<span class="pager-count"><b>1</b> / 3</span>`, "Song 45", "Song 26",
 		`href="/subs?p.s1=2"`, `hx-get="/subs/list?p.s1=2"`, `hx-get="/subs/list" hx-trigger=`)
 	hasNot(b, "Song 25", `title="Previous page"`)
+	// An end with nowhere to go keeps a faded circle in place of its link.
+	has(b, `<span class="pager-btn prev" aria-hidden="true">`)
 
 	b = page("/subs/list?p.s1=3", nil)
-	has(b, `<span>3 / 3</span>`, "Song 05", "Song 01", `href="/subs?p.s1=2"`, `hx-get="/subs/list?p.s1=3" hx-trigger=`)
+	has(b, `<span class="pager-count"><b>3</b> / 3</span>`, "Song 05", "Song 01", `href="/subs?p.s1=2"`, `hx-get="/subs/list?p.s1=3" hx-trigger=`)
 	hasNot(b, "Song 06", `title="Next page"`)
+	has(b, `<span class="pager-btn next" aria-hidden="true">`)
 
 	// The link back to the first page names it, so the list stays open.
 	b = page("/subs/list?p.s1=2", nil)
-	has(b, `<span>2 / 3</span>`, "Song 25", "Song 06", `href="/subs?p.s1=1"`, `hx-get="/subs/list?p.s1=1"`, `href="/subs?p.s1=3"`)
+	has(b, `<span class="pager-count"><b>2</b> / 3</span>`, "Song 25", "Song 06", `href="/subs?p.s1=1"`, `hx-get="/subs/list?p.s1=1"`, `href="/subs?p.s1=3"`)
 
 	// Only the request says which page: one without any shows the first.
 	b = page("/subs/list", map[string]string{"HX-Request": "true", "HX-Current-URL": "https://ukai.example/subs?p.s1=3"})
-	has(b, `<span>1 / 3</span>`, "Song 45")
+	has(b, `<span class="pager-count"><b>1</b> / 3</span>`, "Song 45")
 	hasNot(b, `name="p.`)
 
 	// The buttons under the list carry the pages shown, the subscriptions' own
@@ -294,8 +297,8 @@ func TestSubsListPagesTheirDownloads(t *testing.T) {
 	has(b, `hx-get="/subs/list?p.s1=3" hx-target="#subs" hx-swap="outerHTML" hx-sync="#subs:replace"`)
 
 	// A page past the last is the last; the full page reads the query too.
-	has(page("/subs/list?p.s1=99", nil), `<span>3 / 3</span>`)
-	has(page("/subs?p.s1=2", map[string]string{}), `<span>2 / 3</span>`)
+	has(page("/subs/list?p.s1=99", nil), `<span class="pager-count"><b>3</b> / 3</span>`)
+	has(page("/subs?p.s1=2", map[string]string{}), `<span class="pager-count"><b>2</b> / 3</span>`)
 
 	// Without scripts a page link loads the whole page: the list it names is open.
 	for target, open := range map[string]bool{"/subs?p.s1=2": true, "/subs?p.s1=1": true, "/subs": false} {
@@ -313,14 +316,14 @@ func TestSubsButtonsKeepThePage(t *testing.T) {
 	j := subSongs(45)
 	h := subsServerWith(t, sampleSubs(), j)
 	p2 := url.Values{"p.s1": {"2"}}
-	if b := do(h, "POST", "/subs/s1/pause", p2, htmx).Body.String(); !strings.Contains(b, `<span>2 / 3</span>`) {
+	if b := do(h, "POST", "/subs/s1/pause", p2, htmx).Body.String(); !strings.Contains(b, `<span class="pager-count"><b>2</b> / 3</span>`) {
 		t.Errorf("a button under page 2 does not show page 2")
 	}
 	if rec := do(h, "POST", "/subs/s1/pause", p2, nil); rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/subs?p.s1=2" {
 		t.Errorf("a form under page 2: %d %q", rec.Code, rec.Header().Get("Location"))
 	}
 	from := url.Values{"from": {"subs"}, "p.s1": {"3"}}
-	if b := do(h, "POST", "/jobs/j01/retry", from, htmx).Body.String(); !strings.Contains(b, `<span>3 / 3</span>`) {
+	if b := do(h, "POST", "/jobs/j01/retry", from, htmx).Body.String(); !strings.Contains(b, `<span class="pager-count"><b>3</b> / 3</span>`) {
 		t.Errorf("a download's button under page 3 does not show page 3")
 	}
 	if rec := do(h, "POST", "/jobs/j01/retry", from, nil); rec.Header().Get("Location") != "/subs?p.s1=3" {
@@ -406,7 +409,7 @@ func TestSubsListKeepsARunningOneInSight(t *testing.T) {
 	if run < 0 || newest < 0 || run > newest {
 		t.Errorf("the running one is not first on the first page")
 	}
-	if !strings.Contains(b, `<summary>21 downloads · 21 in progress</summary>`) || !strings.Contains(b, `<span>1 / 2</span>`) {
+	if !strings.Contains(b, `<summary>21 downloads · 21 in progress</summary>`) || !strings.Contains(b, `<span class="pager-count"><b>1</b> / 2</span>`) {
 		t.Errorf("the count or the pages are wrong")
 	}
 }
