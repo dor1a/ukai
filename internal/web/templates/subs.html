@@ -114,7 +114,7 @@
         {{end}}
         </ol>
         {{if gt .Pages 1}}
-        {{/* An end with nowhere to go keeps a faded circle, so the group keeps its shape. */}}
+        {{/* An end with nowhere to go keeps a gray circle, so the group keeps its shape. */}}
         <nav class="sub-pages">
           {{if gt .Page 1}}<a class="pager-btn prev" href="/subs{{.PrevURL}}" hx-get="/subs/list{{.PrevURL}}" hx-target="#subs" hx-swap="outerHTML" hx-sync="#subs:replace" hx-push-url="/subs{{.PrevURL}}" title="{{t "Previous page"}}" aria-label="{{t "Previous page"}}">{{else}}<span class="pager-btn prev" aria-hidden="true">{{end}}<svg viewBox="0 0 24 24" aria-hidden="true"><path class="tail" d="M19.5 12H6.5"/><path class="head" d="M15 6l-6 6 6 6"/></svg>{{if gt .Page 1}}</a>{{else}}</span>{{end}}
           <span class="pager-count"><b>{{.Page}}</b> / {{.Pages}}</span>

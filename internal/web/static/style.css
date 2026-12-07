@@ -466,7 +466,8 @@ a.pager-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2p
 a.pager-btn:hover .tail, a.pager-btn:focus-visible .tail { stroke-dashoffset: 0; }
 a.pager-btn.prev:hover .head, a.pager-btn.prev:focus-visible .head { transform: translateX(-3px); }
 a.pager-btn.next:hover .head, a.pager-btn.next:focus-visible .head { transform: translateX(3px); }
-span.pager-btn { color: var(--muted); background: transparent; opacity: 0.35; }
+span.pager-btn { color: var(--muted); background: var(--line); }
+span.pager-btn svg { opacity: 0.5; }
 @media (prefers-reduced-motion: reduce) { .pager-btn, .pager-btn path { transition: none; } }
 
 .avatar {
