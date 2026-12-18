@@ -33,6 +33,7 @@ Paste a URL or subscribe to a channel, pick video or audio, and the files land i
 - Takes downloads from bots and scripts through a small token API, which also reports how each one is going.
 - Follows the system's light or dark mode, with a toggle at the bottom right.
 - Shows its pages in English or Korean. English is the default; the globe in the top bar opens a menu of the languages, and a cookie (`ukai_lang`) keeps the choice. The API, the log, and messages from yt-dlp stay in English.
+- A link to ukai shows its name, a one-line description and a card in chat apps. With sign-in on, the link-preview fetchers of Telegram, Discord, KakaoTalk, Slack and others get a page with only that, since they cannot sign in; people are still sent to sign in.
 
 ukai runs yt-dlp's standalone release binary as a child process. It never imports yt-dlp, so a Python version in the image can never break downloads. It does not use YouTube account cookies.
 
@@ -123,7 +124,7 @@ All settings are environment variables.
 | `UKAI_JOB_HISTORY` | `200` | Finished jobs kept in `jobs.json` that no subscription queued, 1 to 100000 |
 | `UKAI_YTDLP` | `/usr/local/bin/yt-dlp` | yt-dlp binary |
 | `UKAI_SUBS_INTERVAL` | `6h` | How often every subscription is checked, from `10m` to `168h` |
-| `UKAI_PUBLIC_URL` | | Where browsers reach ukai, such as `https://ukai.example.com`, with no path. Required with `oidc` |
+| `UKAI_PUBLIC_URL` | | Where browsers reach ukai, such as `https://ukai.example.com`, with no path. Required with `oidc`. Link previews need it for their address and card |
 | `UKAI_OIDC_ISSUER` | | Issuer URL. Required with `oidc` |
 | `UKAI_OIDC_CLIENT_ID` | | Required with `oidc` |
 | `UKAI_OIDC_CLIENT_SECRET` | | Required with `oidc` |
@@ -132,6 +133,7 @@ All settings are environment variables.
 | `UKAI_OIDC_GROUPS_CLAIM` | `groups` | ID token claim that holds the groups |
 | `UKAI_OIDC_SCOPES` | `openid profile email` | Scopes to request. Must include `openid` |
 | `UKAI_GRAVATAR` | `false` | `true` shows the signed-in user's Gravatar, found by a SHA-256 hash of the email in the ID token. Browsers then load it from gravatar.com |
+| `UKAI_OG_IMAGE` | | Address of the picture link previews show, such as `https://cdn.example.com/ukai.png`; empty shows the built-in 1200x630 card, when `UKAI_PUBLIC_URL` is set |
 | `UKAI_API_TOKENS` | | Names of the API's callers, separated by commas. Empty turns the API off |
 | `UKAI_API_TOKEN_<NAME>` | | Each caller's token, at least 32 bytes and different from the others. Required for every name |
 | `TZ` | UTC | Time zone of the times on the page, such as `Asia/Seoul`. The binary carries its own time zone data |

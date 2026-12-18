@@ -4,6 +4,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"net"
 	"net/url"
 	"path/filepath"
 	"regexp"
@@ -37,6 +38,17 @@ type Config struct {
 	OIDC OIDC
 	// APITokens turn the API on. Each script or bot has its own token.
 	APITokens []APIToken
+	// LinkPreview is what link previews show.
+	LinkPreview LinkPreview
+}
+
+// LinkPreview holds what link previews show.
+type LinkPreview struct {
+	// PublicURL is where browsers reach ukai, without a trailing slash. The
+	// preview's address and image need it.
+	PublicURL string
+	// Image replaces the built-in card.
+	Image string
 }
 
 // APIToken is one caller of the API.
@@ -105,6 +117,9 @@ func Load(getenv func(string) string) (Config, error) {
 		return Config{}, err
 	}
 	if c.APITokens, err = loadAPITokens(get); err != nil {
+		return Config{}, err
+	}
+	if c.LinkPreview, err = loadLinkPreview(get); err != nil {
 		return Config{}, err
 	}
 	if c.SubsInterval, err = durationIn(get("UKAI_SUBS_INTERVAL", "6h"), "UKAI_SUBS_INTERVAL", 10*time.Minute, 7*24*time.Hour); err != nil {
@@ -179,12 +194,8 @@ func loadOIDC(get func(key, def string) string) (OIDC, error) {
 	if n := len(o.SessionKey); n > 0 && n < 32 {
 		errs = append(errs, fmt.Errorf("UKAI_SESSION_KEY must be at least 32 bytes, got %d", n))
 	}
-	if o.PublicURL != "" {
-		// ukai serves from the root, so the URL can have no path.
-		u, err := url.Parse(o.PublicURL)
-		if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" || u.Path != "" || u.RawQuery != "" || u.Fragment != "" {
-			errs = append(errs, fmt.Errorf("UKAI_PUBLIC_URL must be an http or https address with no path, such as https://ukai.example.com, got %q", o.PublicURL))
-		}
+	if o.PublicURL != "" && !rootURL(o.PublicURL) {
+		errs = append(errs, fmt.Errorf("UKAI_PUBLIC_URL must be an http or https address with no path, query or user name, such as https://ukai.example.com, got %q", redacted(o.PublicURL)))
 	}
 	if !slices.Contains(o.Scopes, "openid") {
 		errs = append(errs, fmt.Errorf("UKAI_OIDC_SCOPES must include openid, got %q", strings.Join(o.Scopes, " ")))
@@ -195,6 +206,85 @@ func loadOIDC(get func(key, def string) string) (OIDC, error) {
 	}
 	o.Gravatar = g
 	return o, errors.Join(errs...)
+}
+
+// loadLinkPreview reads what link previews show. UKAI_PUBLIC_URL, which oidc
+// needs anyway, makes the preview's address and image absolute; with none,
+// previews have no address and no built-in card. UKAI_OG_IMAGE replaces the
+// card, and shows without a public URL too.
+func loadLinkPreview(get func(key, def string) string) (LinkPreview, error) {
+	p := LinkPreview{
+		PublicURL: strings.TrimRight(get("UKAI_PUBLIC_URL", ""), "/"),
+		Image:     get("UKAI_OG_IMAGE", ""),
+	}
+	var errs []error
+	if p.PublicURL != "" && !rootURL(p.PublicURL) {
+		errs = append(errs, fmt.Errorf("UKAI_PUBLIC_URL must be an http or https address with no path, query or user name, such as https://ukai.example.com, got %q", redacted(p.PublicURL)))
+	}
+	if p.Image != "" && !imageURL(p.Image) {
+		errs = append(errs, fmt.Errorf("UKAI_OG_IMAGE must be an http or https address with a host and no user name, such as https://cdn.example.com/ukai.png, got %q", redacted(p.Image)))
+	}
+	return p, errors.Join(errs...)
+}
+
+// rootURL tells whether s is an http or https address with no path, query
+// or fragment: the server serves from the root, and the address goes into
+// pages, so it must hold no user name or password either.
+func rootURL(s string) bool {
+	u, err := url.Parse(s)
+	return err == nil && webURL(u) && u.Path == "" && !strings.ContainsAny(s, "?#")
+}
+
+// imageURL tells whether s is an address a link preview can fetch the
+// picture from. It goes into pages too.
+func imageURL(s string) bool {
+	u, err := url.Parse(s)
+	return err == nil && webURL(u)
+}
+
+// webURL tells whether u is http or https with a well-formed host name, a
+// port in range if it has one, and no user name or password.
+func webURL(u *url.URL) bool {
+	if (u.Scheme != "https" && u.Scheme != "http") || !hostName(u.Hostname()) || u.User != nil {
+		return false
+	}
+	if p := u.Port(); p != "" {
+		n, err := strconv.Atoi(p)
+		return err == nil && n >= 1 && n <= 65535
+	}
+	return true
+}
+
+// hostName tells whether h is an IP address or a host name with no empty
+// label and, in ASCII, only letters, digits, hyphens and underscores. Other
+// characters pass, for an internationalized name; the browser checks the rest.
+func hostName(h string) bool {
+	if net.ParseIP(h) != nil {
+		return true
+	}
+	h = strings.TrimSuffix(h, ".")
+	if h == "" {
+		return false
+	}
+	for _, l := range strings.Split(h, ".") {
+		if l == "" {
+			return false
+		}
+		for _, c := range l {
+			if c < 0x80 && !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '_') {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// redacted is s for an error message, with any password hidden.
+func redacted(s string) string {
+	if u, err := url.Parse(s); err == nil {
+		return u.Redacted()
+	}
+	return "the address given"
 }
 
 // Overlap reports whether two clean absolute paths are the same directory or

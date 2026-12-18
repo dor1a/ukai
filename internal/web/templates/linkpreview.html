@@ -1,0 +1,34 @@
+{{define "og" -}}
+<meta name="description" content="{{.Description}}">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="ukai">
+<meta property="og:title" content="ukai">
+<meta property="og:description" content="{{.Description}}">
+{{with .URL}}<meta property="og:url" content="{{.}}">
+{{end}}{{with .Image}}<meta property="og:image" content="{{.}}">
+<meta property="og:image:alt" content="ukai">
+{{end}}{{if .Width}}<meta property="og:image:width" content="{{.Width}}">
+<meta property="og:image:height" content="{{.Height}}">
+{{end}}<meta name="twitter:card" content="{{if .Image}}summary_large_image{{else}}summary{{end}}">
+{{- end}}
+
+{{define "linkpreview" -}}
+<!doctype html>
+<html lang="{{lang}}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ukai</title>
+{{template "og" og}}
+<link rel="icon" href="{{asset "favicon.svg"}}">
+<link rel="stylesheet" href="{{asset "style.css"}}">
+</head>
+<body>
+<section class="card notice">
+  <h1>ukai</h1>
+  <p>{{(og).Description}}</p>
+  <a class="button primary" href="/login">{{t "Sign in"}}</a>
+</section>
+</body>
+</html>
+{{- end}}

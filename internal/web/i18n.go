@@ -158,13 +158,15 @@ func (l lang) saved(set *savedSet, msg string) string {
 }
 
 // parseTemplates parses the templates once per language. "t" translates a
-// text and "tf" a format with its arguments.
-func parseTemplates(version string) (map[lang]*template.Template, error) {
+// text and "tf" a format with its arguments; "og" is meta, the head's Open
+// Graph part as it is when a page renders.
+func parseTemplates(version string, meta func() ogMeta) (map[lang]*template.Template, error) {
 	out := map[lang]*template.Template{}
 	for _, opt := range langs {
 		l := opt.Code
 		tpl, err := template.New("").Funcs(template.FuncMap{
 			"asset":      func(name string) string { return "/static/" + name + "?v=" + version },
+			"og":         meta,
 			"t":          l.T,
 			"tf":         l.F,
 			"lang":       func() string { return string(l) },

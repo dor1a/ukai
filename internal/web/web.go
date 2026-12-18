@@ -88,6 +88,8 @@ type Server struct {
 	gravatar bool
 	// apiTokens are the callers UseAPI lets in. None means no API.
 	apiTokens []apiKey
+	// og is the head's Open Graph part, which UseLinkPreview sets.
+	og ogMeta
 }
 
 // New parses the templates. A nil prober turns the quality lookup off, and an
@@ -96,11 +98,12 @@ func New(j Jobs, p Prober, downloadDir string, log *slog.Logger, version string)
 	if log == nil {
 		log = slog.New(slog.DiscardHandler)
 	}
-	tpls, err := parseTemplates(version)
+	s := &Server{jobs: j, prober: p, slots: make(chan struct{}, probeSlots), probes: newProbes(probeMax, probeKeep), log: log, version: version, og: og(LinkPreview{}, version)}
+	tpls, err := parseTemplates(version, func() ogMeta { return s.og })
 	if err != nil {
 		return nil, err
 	}
-	s := &Server{jobs: j, prober: p, slots: make(chan struct{}, probeSlots), probes: newProbes(probeMax, probeKeep), log: log, version: version, tpls: tpls}
+	s.tpls = tpls
 	if downloadDir != "" {
 		// os.Root keeps every open inside the directory, symlinks included.
 		if s.files, err = os.OpenRoot(downloadDir); err != nil {
@@ -150,7 +153,7 @@ func (s *Server) Handler() http.Handler {
 		mux.HandleFunc("GET /logout", s.auth.Logout)
 		mux.HandleFunc("GET /signed-out", s.signedOut)
 		mux.HandleFunc("GET /sign-in-failed", s.signInFailed)
-		mux.Handle("/", s.auth.Require(app))
+		mux.Handle("/", s.linkPreviews(s.auth.Require(app)))
 	} else {
 		mux.Handle("/", app)
 	}

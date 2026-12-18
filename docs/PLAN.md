@@ -67,7 +67,7 @@ All settings are environment variables. Defaults marked `draft` may change.
 | `UKAI_JOB_HISTORY` | `200` (draft) | finished jobs kept in `jobs.json` that no subscription queued |
 | `UKAI_SUBS_INTERVAL` | `6h` | how often every subscription is checked |
 | `UKAI_YTDLP` | `/usr/local/bin/yt-dlp` | yt-dlp binary |
-| `UKAI_PUBLIC_URL` | | where browsers reach ukai, required with `oidc` |
+| `UKAI_PUBLIC_URL` | | where browsers reach ukai, required with `oidc`; link previews use it for their address and card |
 | `UKAI_OIDC_ISSUER` | | issuer URL, required with `oidc` |
 | `UKAI_OIDC_CLIENT_ID` | | required with `oidc` |
 | `UKAI_OIDC_CLIENT_SECRET` | | required with `oidc` |
@@ -76,6 +76,7 @@ All settings are environment variables. Defaults marked `draft` may change.
 | `UKAI_OIDC_SCOPES` | `openid profile email` | scopes to request |
 | `UKAI_SESSION_KEY` | | key that signs the session cookie, at least 32 bytes, required with `oidc` |
 | `UKAI_GRAVATAR` | `false` | show the signed-in user's Gravatar |
+| `UKAI_OG_IMAGE` | | picture link previews show in place of the built-in card |
 | `UKAI_API_TOKENS` | empty | names of the API's callers; empty turns the API off |
 | `UKAI_API_TOKEN_<NAME>` | | each caller's token, at least 32 bytes |
 

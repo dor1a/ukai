@@ -154,6 +154,38 @@ func TestLoadOIDCErrors(t *testing.T) {
 	}
 }
 
+// The preview settings are optional; the public URL loses a trailing slash
+// and both must be http or https addresses.
+func TestLoadLinkPreview(t *testing.T) {
+	c, err := Load(env(map[string]string{"UKAI_AUTH": "none"}))
+	if err != nil || c.LinkPreview != (LinkPreview{}) {
+		t.Errorf("none set: %+v, %v", c.LinkPreview, err)
+	}
+	c, err = Load(env(map[string]string{"UKAI_AUTH": "none", "UKAI_PUBLIC_URL": "https://ukai.example.com/", "UKAI_OG_IMAGE": " https://cdn.example.com/card.png "}))
+	if err != nil || c.LinkPreview != (LinkPreview{PublicURL: "https://ukai.example.com", Image: "https://cdn.example.com/card.png"}) {
+		t.Errorf("both set: %+v, %v", c.LinkPreview, err)
+	}
+	// A bad address is refused, and a password in it stays out of the
+	// message.
+	for _, c := range []struct{ key, value string }{
+		{"UKAI_PUBLIC_URL", "https://ukai.example.com/app"},
+		{"UKAI_PUBLIC_URL", "https://ukai.example.com?"},
+		{"UKAI_PUBLIC_URL", "https://ukai.example.com#"},
+		{"UKAI_PUBLIC_URL", "https://user:secret@ukai.example.com"},
+		{"UKAI_PUBLIC_URL", "https://:443"},
+		{"UKAI_OG_IMAGE", "/static/card.png"},
+		{"UKAI_OG_IMAGE", "https://user:secret@cdn.example.com/card.png"},
+		{"UKAI_OG_IMAGE", "https://:443/card.png"},
+		{"UKAI_OG_IMAGE", "https://cdn.example.com:99999/card.png"},
+		{"UKAI_OG_IMAGE", "https://cdn..example.com/card.png"},
+		{"UKAI_PUBLIC_URL", "https://ukai..example.com"},
+	} {
+		if _, err := Load(env(map[string]string{"UKAI_AUTH": "none", c.key: c.value})); err == nil || !strings.Contains(err.Error(), c.key) || strings.Contains(err.Error(), "secret") {
+			t.Errorf("%s=%q: %v", c.key, c.value, err)
+		}
+	}
+}
+
 func TestLoadAPITokens(t *testing.T) {
 	k1, k2 := strings.Repeat("a", 32), strings.Repeat("b", 40)
 	c, err := Load(env(map[string]string{"UKAI_AUTH": "none", "UKAI_API_TOKENS": "kizuna, my-script", "UKAI_API_TOKEN_KIZUNA": k1, "UKAI_API_TOKEN_MY_SCRIPT": k2}))
@@ -176,6 +208,16 @@ func TestLoadAPITokens(t *testing.T) {
 		tc.env["UKAI_AUTH"] = "none"
 		if _, err := Load(env(tc.env)); err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%s: err = %v, want %q", name, err, tc.want)
+		}
+	}
+}
+
+// Names a browser takes pass: an internationalized one, an IP address, a
+// trailing dot, a port.
+func TestPreviewAddressesThatPass(t *testing.T) {
+	for _, ok := range []string{"https://우리.example", "http://192.0.2.1:8080", "https://[::1]", "https://status.example.com.", "https://a_b.example.com"} {
+		if _, err := Load(env(map[string]string{"UKAI_AUTH": "none", "UKAI_PUBLIC_URL": ok, "UKAI_OG_IMAGE": ok + "/card.png"})); err != nil {
+			t.Errorf("%s: %v", ok, err)
 		}
 	}
 }

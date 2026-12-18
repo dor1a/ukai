@@ -25,7 +25,7 @@ import (
 // templateTexts are the literal texts the templates pass to t and tf.
 func templateTexts(t *testing.T) []string {
 	t.Helper()
-	tpls, err := parseTemplates("test")
+	tpls, err := parseTemplates("test", func() ogMeta { return ogMeta{} })
 	if err != nil {
 		t.Fatal(err)
 	}

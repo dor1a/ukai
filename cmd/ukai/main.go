@@ -116,6 +116,7 @@ func serve() error {
 		site.UseAPI(tokens)
 		log.Info("api on", "tokens", strings.Join(names, ","))
 	}
+	site.UseLinkPreview(web.LinkPreview{PublicURL: cfg.LinkPreview.PublicURL, Image: cfg.LinkPreview.Image})
 	if cfg.Auth == config.AuthOIDC {
 		o := cfg.OIDC
 		site.UseAuth(auth.New(auth.Settings{
